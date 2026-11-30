@@ -1089,7 +1089,18 @@ fn member_task_config_fixture(config: &str) -> Fixture {
         r#"{"name":"app","scripts":{"first":"echo member"}}"#,
     );
     fixture.file("Makefile", "first:\n\t@echo root-make\n");
-    fixture.program("make");
+    fixture.executable(
+        "bin/make",
+        r#"#!/bin/sh
+for arg do
+  case "$arg" in
+    --version) echo 11.0.0; exit 0;;
+    --print-data-base) exit 2;;
+  esac
+done
+printf '%s\n' "$*" >> "$AUDIT_LOG"
+"#,
+    );
     fixture.executable(
         "bin/npm",
         "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 11.0.0; else printf 'member:%s\\n' \
@@ -1257,6 +1268,19 @@ fn per_task_source_pins_cannot_move_between_root_and_member_scopes() {
         String::from_utf8_lossy(&explicit.stderr)
     );
     assert_eq!(explicit.stdout, b"member:\n");
+    let explicit = fixture.run(
+        &["--dir", "app", "--source", "make", "run", "first"],
+        "false",
+    );
+    assert!(
+        explicit.status.success(),
+        "{}",
+        String::from_utf8_lossy(&explicit.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.0.join("executed")).unwrap(),
+        "first\n"
+    );
 }
 
 fn cargo_alias_collision_fixture(source: &str) -> Fixture {
