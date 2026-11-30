@@ -996,7 +996,8 @@ fn a_runtime_leaves_a_python_projects_exec_to_its_package_manager() {
             "pyproject.toml",
             "[project]\nname = \"x\"\nversion = \"0\"\n",
         )
-        .file("uv.lock", "");
+        .file("uv.lock", "")
+        .file("runner.toml", "download = true\n");
     for tool in ["uv", "uvx", "bun", "node", "npx"] {
         project = project.executable(&format!("bin/{tool}"), "#!/bin/sh\necho 1.0.0\n");
     }

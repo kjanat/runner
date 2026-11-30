@@ -389,7 +389,7 @@ pub fn plan(
             .caps
             .run_task
             .is_some_and(|cap| cap.sources.contains(&task.source)),
-        Op::Test { .. } | Op::Exec { .. } => true,
+        Op::Test { .. } | Op::Exec { .. } | Op::ExecTool { .. } => true,
         Op::Command { name, .. } => registry
             .by_id(choice.id)
             .caps
@@ -690,7 +690,7 @@ fn candidates<'a>(
         let manager = provider.kind.contains(Kind::TOOL_MANAGER);
         if (provider.kind == Kind::RUNTIME
             && !matches!(op, Op::RunFile { .. } | Op::Command { .. }))
-            || (manager && matches!(op, Op::Exec { .. }))
+            || (manager && matches!(op, Op::Exec { .. } | Op::ExecTool { .. }))
         {
             continue;
         }
@@ -859,6 +859,7 @@ impl<'a> Shaping<'_, 'a> {
                 })
             }
             Op::Exec { name, args } => self.exec(fill, name, args),
+            Op::ExecTool { name, args } => self.exec_tool(fill, name, args),
             Op::ExecPackage { package, bin, args } => {
                 let cap = self
                     .provider
@@ -960,6 +961,36 @@ impl<'a> Shaping<'_, 'a> {
                 .unwrap_or(cap.argv),
             reach: exec_reach(&cap, name),
             trust: self.trust(),
+            cwd: self.tree.cwd.clone(),
+        })
+    }
+
+    fn exec_tool(
+        &self,
+        fill: &mut Fill<'a>,
+        name: &'a str,
+        args: &'a [String],
+    ) -> Result<Shape, Refusal> {
+        let cap = self.provider.caps.tool_exec.ok_or_else(|| self.refuse())?;
+        if name.is_empty() || name.starts_with('-') || !cap.accepts.contains(NameShape::of(name)) {
+            return Err(Refusal::Unsafe(Unsafe::NameShape {
+                name: name.to_owned(),
+                provider: self.provider.id,
+            }));
+        }
+        fill.request.name = Some(name);
+        fill.request.args = args;
+        Ok(Shape {
+            program: cap.program.or(self.provider.program),
+            template: self
+                .provider
+                .caps
+                .as_runtime
+                .and_then(|runtime| runtime.tool_exec)
+                .filter(|_| self.chosen_as_runtime)
+                .unwrap_or(cap.argv),
+            reach: exec_reach(&cap, name),
+            trust: Trust::Host,
             cwd: self.tree.cwd.clone(),
         })
     }
@@ -1285,9 +1316,11 @@ pub fn plan_with(
     let scope = match op {
         Op::Run { task, .. } => task.scope.clone(),
         Op::RunFile { file, .. } => scope_at(tree, file),
-        Op::Exec { .. } | Op::ExecPackage { .. } | Op::Test { .. } | Op::Command { .. } => {
-            scope_at(tree, &tree.cwd)
-        }
+        Op::Exec { .. }
+        | Op::ExecTool { .. }
+        | Op::ExecPackage { .. }
+        | Op::Test { .. }
+        | Op::Command { .. } => scope_at(tree, &tree.cwd),
         Op::Install { .. } | Op::RunDefault { .. } | Op::Health { .. } | Op::Clean => {
             present.scope.clone()
         }
@@ -2959,6 +2992,7 @@ mod tests {
                 }),
                 as_runtime: Some(RuntimeCap {
                     package_exec: None,
+                    tool_exec: None,
                     run_task: Some(t!["--bun", "run", Task, Args]),
                     exec: Some(t!["x", "--bun", Name, Args]),
                 }),

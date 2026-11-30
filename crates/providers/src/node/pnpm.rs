@@ -35,6 +35,12 @@ pub const PROVIDER: Provider = Provider {
     caps: Capabilities {
         writes: super::WRITES,
         probe_priority: 2,
+        tool_exec: Some(ExecCap {
+            program: None,
+            argv: t!["dlx", Name, Args],
+            reach: Reach::Network,
+            accepts: NameShape::BARE.union(NameShape::VERSIONED),
+        }),
         package_exec: Some(ExecCap {
             program: None,
             argv: runner_core::Template(&[

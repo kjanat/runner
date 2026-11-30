@@ -40,6 +40,16 @@ the task rung instead of passing the name to later rungs. A tool manager's
 executable-directory query that fails leaves that provider without directories
 and adds a warning.
 
+Make discovery reads GNU make's expanded database, including `eval` and
+included-file targets. A final makefile raises an intentional parse error;
+the query accepts the database only when that marker is reached. This exits
+before make's remake and goal phases, so neither generated include recipes
+nor recursive `+` recipes run. Merely using `-q` or `-n` would not provide
+that boundary. Make still evaluates parse-time `shell` and `file` functions,
+so this observation can have effects specified by the Makefile. Without GNU
+make, discovery falls back to literal source targets; query failures add a
+warning alongside that fallback.
+
 | Subcommand                    | Stops after | Notes                                               |
 | ----------------------------- | ----------- | --------------------------------------------------- |
 | `info`, `list`, `completions` | resolve     | Render the project.                                 |
@@ -282,6 +292,7 @@ pub struct Capabilities {
     pub run_default: Option<Template>,
     pub package_exec: Option<ExecCap>,
     pub exec: Option<ExecCap>,
+    pub tool_exec: Option<ExecCap>, // explicit package execution (`x`)
     pub run_file: Option<RunFileCap>,
     pub test: Option<TestCap>,
     pub commands: &'static [NativeCommandCap],
@@ -460,7 +471,7 @@ pub enum Layer {
 
 pub struct Policy {
     pub pm: PerEcosystem<Choice>, // `--pm`, `RUNNER_PM`, `[tasks.<name>].pm`
-    pub source: Option<Choice>,   // `--source`, `RUNNER_SOURCE`, `[tasks.<name>].source`
+    pub source: Option<Choice>,   // `--source`, `RUNNER_SOURCE`, task/project `source`
     pub runtime: Option<Choice>,  // `--runtime`, `RUNNER_RUNTIME`, `[runtime].javascript`
     pub frozen: bool,             // `[install].frozen`
     pub scripts: ScriptPolicy,    // `[install].scripts`
@@ -696,7 +707,11 @@ The table is data so article 4 can be a test. The prompt lives in
 `plan`, keyed on `reach` and `policy.download`, and it is the same prompt for
 every network rung. Exec capabilities are tried only in the rung matching
 their declared reach; a local exec capability precedes fetching tool managers.
-An install applies the download policy only when a layer sets it. Explanation
+Explicit `x` plans an `Op::ExecTool` (or `ExecPackage` for `--package`)
+directly, bypassing the task cascade and task-specific settings. Its
+`tool_exec` capability may differ from `exec`: pnpm uses `dlx`, and Yarn Berry
+uses `dlx` rather than a local command runner. Both `x` and `install` authorize
+their downloads unless a layer explicitly supplies another policy. Explanation
 stops before execution and never prompts. Under `download = false` it reports
 the refusal the run would hit, and under `ask` it notes that the run asks first.
 
@@ -846,9 +861,11 @@ Rules that follow:
 3. **Network is a flag, and the flag has a policy.** Every rung and every
    capability declares `Reach`. `Reach::Network` plans consult
    `policy.download`: `Ask` prompts on a terminal and refuses without one,
-   `Allow` proceeds, `Refuse` refuses. Unset, it is `Ask` on an interactive
-   terminal outside CI and `Allow` elsewhere. `RUNNER_DOWNLOAD=0` makes CI
-   deterministic.
+   `Allow` proceeds, `Refuse` refuses. Unset, it is `Refuse`, so a missing
+   task cannot implicitly fetch an identically named package. `--download`,
+   `RUNNER_DOWNLOAD=1` or `download = true` opts in; an explicit `Ask` retains
+   terminal confirmation. The explicit `x` and `install` commands authorize
+   their downloads unless a layer supplies a different policy.
 4. **Lifecycle scripts are a declared parameter.** `ScriptPolicy` maps to
    each provider's `ScriptSupport`. When a provider cannot honour the
    request the plan records a `Clamp` and the arrow says so.
