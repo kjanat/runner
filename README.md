@@ -466,6 +466,18 @@ declares, without touching the network. A package that declares several
 binaries none of which is named after it, or none at all, is reported rather
 than guessed at.
 
+When Bun is the selected package manager or runtime, `run check`, `run fmt`,
+and `run lint` invoke Bun's native commands after project tasks and installed
+dependencies, before host executables. Arguments pass through unchanged:
+`run fmt --check src` runs `bun fmt --no-script --check src`. The `--no-script`
+flag keeps this fallback native; a project task with the same name still wins
+at the task step. These commands require a Bun build that provides them:
+Bun 1.4.5 has `check` and `fmt`, while `lint` is available in the 1.4.6 canary.
+An unsupported command reports Bun's error without fetching a package.
+See Bun's [check](https://bun.com/docs/runtime/check),
+[fmt](https://bun.com/docs/format), and [lint](https://bun.com/docs/lint)
+references for their flags.
+
 Failing that, it executes `<target>` through the detected toolchain where
 appropriate, such as:
 

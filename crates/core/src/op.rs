@@ -52,6 +52,13 @@ pub enum Op<'a> {
         /// Arguments forwarded to it.
         args: &'a [String],
     },
+    /// Run one of the provider's native commands.
+    Command {
+        /// The exact command name.
+        name: &'a str,
+        /// Arguments forwarded to it.
+        args: &'a [String],
+    },
     /// Remove install directories.
     Clean,
     /// Ask the provider about its own state.
@@ -73,6 +80,7 @@ impl Op<'_> {
             Self::ExecPackage { .. } => "exec-package",
             Self::RunFile { .. } => "run-file",
             Self::Test { .. } => "test",
+            Self::Command { .. } => "command",
             Self::Clean => "clean",
             Self::Health { .. } => "health",
         }

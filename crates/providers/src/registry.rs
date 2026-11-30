@@ -81,7 +81,8 @@ mod tests {
                 || provider.caps.run_task.is_some()
                 || provider.caps.exec.is_some()
                 || provider.caps.run_file.is_some()
-                || provider.caps.test.is_some();
+                || provider.caps.test.is_some()
+                || !provider.caps.commands.is_empty();
             assert!(
                 !runs || provider.program.is_some(),
                 "{} runs commands without a program",
@@ -149,6 +150,7 @@ mod tests {
             ]
             .into_iter()
             .flatten()
+            .chain(caps.commands.iter().map(|command| command.argv))
             .any(|template| template.0.contains(&Piece::Quiet));
             let has_ladder = caps.quiet.strongest() > 0;
             assert_eq!(
@@ -347,6 +349,7 @@ mod tests {
             ]
             .into_iter()
             .flatten()
+            .chain(provider.caps.commands.iter().map(|command| command.argv))
             {
                 let grants: Vec<&str> = template
                     .0

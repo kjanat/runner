@@ -582,6 +582,15 @@ fn build_report<'a>(
             }
             if selected.is_none() && ranked.is_empty() {
                 decision.strategy = rung.name;
+                if rung.needs == runner_core::Need::Cap(runner_core::Cap::Command)
+                    && let runner_core::Dispatch::Plan(plan) = outcome
+                    && let Some(provider) = plan.provider
+                {
+                    decision.reason = format!(
+                        "no task matched; {} provides the native {query} command",
+                        provider.label()
+                    );
+                }
             }
         }
         Err(Refusal::NotFound { tried, .. }) => {
@@ -1248,6 +1257,26 @@ mod tests {
         assert_eq!(json["decision"]["strategy"], "builtin");
         assert_eq!(json["decision"]["tried"], serde_json::json!(["builtin"]));
         assert!(json["selected"].is_null());
+    }
+
+    #[test]
+    fn report_explains_native_commands_without_inventing_project_tasks() {
+        let mut ctx = context(vec![]);
+        crate::tool::test_support::declare(&mut ctx, ProviderId::Bun);
+        for command in ["check", "fmt", "lint"] {
+            let json = report(command, None, &ResolutionOverrides::default(), &ctx);
+            assert_eq!(json["decision"]["strategy"], "command");
+            assert_eq!(
+                json["decision"]["reason"],
+                format!("no task matched; bun provides the native {command} command")
+            );
+            assert_eq!(
+                json["decision"]["tried"],
+                serde_json::json!(["builtin", "path", "task", "file", "dep", "test", "command"])
+            );
+            assert!(json["selected"].is_null());
+            assert_eq!(json["candidates"], serde_json::json!([]));
+        }
     }
 
     #[test]

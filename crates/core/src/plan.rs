@@ -390,6 +390,12 @@ pub fn plan(
             .run_task
             .is_some_and(|cap| cap.sources.contains(&task.source)),
         Op::Test { .. } | Op::Exec { .. } => true,
+        Op::Command { name, .. } => registry
+            .by_id(choice.id)
+            .caps
+            .commands
+            .iter()
+            .any(|command| command.name == *name),
         _ => false,
     };
     if let Some(choice) = &policy.runtime
@@ -653,6 +659,13 @@ fn candidates<'a>(
         }
     };
     let by_choice = |choice: &Choice| project.present_in(choice.id, &scope);
+    // Native commands belong to the runtime itself, even when a package
+    // manager invokes the project's scripts under that runtime.
+    if matches!(op, Op::Command { .. })
+        && let Some(present) = policy.runtime.as_ref().and_then(by_choice)
+    {
+        push(present);
+    }
     for present in on_runtime(policy, registry).filter_map(by_choice) {
         push(present);
     }
@@ -675,14 +688,70 @@ fn candidates<'a>(
         };
         let provider = registry.by_id(present.provider);
         let manager = provider.kind.contains(Kind::TOOL_MANAGER);
-        if (provider.kind == Kind::RUNTIME && !matches!(op, Op::RunFile { .. }))
+        if (provider.kind == Kind::RUNTIME
+            && !matches!(op, Op::RunFile { .. } | Op::Command { .. }))
             || (manager && matches!(op, Op::Exec { .. }))
         {
             continue;
         }
         push(present);
     }
+    if matches!(op, Op::Command { .. }) {
+        ordered.retain(|present| command_provider(project, policy, present, &scope, registry));
+    }
     ordered
+}
+
+/// A native command comes from the chosen runtime or package manager. In
+/// the absence of an override, use the same dispatcher as project tasks;
+/// a second lockfile must not turn an unrelated name into another manager's
+/// native command.
+fn command_provider(
+    project: &Project,
+    policy: &Policy,
+    present: &Present,
+    scope: &Scope,
+    registry: &Registry,
+) -> bool {
+    let provider = registry.by_id(present.provider).for_present(present);
+    let shares_source = |other: &Provider| {
+        provider
+            .caps
+            .run_task
+            .zip(other.caps.run_task)
+            .is_some_and(|(ours, theirs)| {
+                ours.sources
+                    .iter()
+                    .any(|source| theirs.sources.contains(source))
+            })
+    };
+    if let Some(runtime) = &policy.runtime
+        && let selected = registry.by_id(runtime.id)
+        && (selected.ecosystem == provider.ecosystem || shares_source(selected))
+    {
+        return present.provider == runtime.id;
+    }
+    if let Some(chosen) = policy.pm.get(provider.ecosystem) {
+        return present.provider == chosen.id;
+    }
+    if let Some(chosen) = policy
+        .pm
+        .0
+        .values()
+        .find(|choice| shares_source(registry.by_id(choice.id)))
+    {
+        return present.provider == chosen.id;
+    }
+    if provider.kind.contains(Kind::PACKAGE_MANAGER)
+        && let Some(cap) = provider.caps.run_task
+    {
+        return cap.sources.iter().any(|source| {
+            project
+                .for_source(*source, scope, policy, registry)
+                .is_some_and(|chosen| std::ptr::eq(chosen, present))
+        });
+    }
+    true
 }
 
 fn optional_file(path: &Path) -> std::io::Result<bool> {
@@ -822,6 +891,24 @@ impl<'a> Shaping<'_, 'a> {
             }
             Op::RunFile { file, args } => self.run_file(fill, file, args),
             Op::Test { args } => self.test(fill, args),
+            Op::Command { name, args } => {
+                let cap = self
+                    .provider
+                    .caps
+                    .commands
+                    .iter()
+                    .find(|command| command.name == name)
+                    .ok_or_else(|| self.refuse())?;
+                fill.request.name = Some(name);
+                fill.request.args = args;
+                Ok(Shape {
+                    program: self.provider.program,
+                    template: cap.argv,
+                    reach: Reach::Local,
+                    trust: Trust::Project,
+                    cwd: self.tree.cwd.clone(),
+                })
+            }
             Op::Install { operations } => self.install(fill, operations),
             Op::Health { check } => self.health(check),
             Op::Clean => Err(self.refuse()),
@@ -1198,7 +1285,9 @@ pub fn plan_with(
     let scope = match op {
         Op::Run { task, .. } => task.scope.clone(),
         Op::RunFile { file, .. } => scope_at(tree, file),
-        Op::Exec { .. } | Op::ExecPackage { .. } | Op::Test { .. } => scope_at(tree, &tree.cwd),
+        Op::Exec { .. } | Op::ExecPackage { .. } | Op::Test { .. } | Op::Command { .. } => {
+            scope_at(tree, &tree.cwd)
+        }
         Op::Install { .. } | Op::RunDefault { .. } | Op::Health { .. } | Op::Clean => {
             present.scope.clone()
         }
@@ -1676,7 +1765,11 @@ fn rung_dispatch(
 
     let chosen = cascade.policy.source.as_ref();
     Ok(match rung.needs {
-        Need::InstalledDep | Need::Cap(Cap::Test) | Need::ProjectBins if chosen.is_some() => None,
+        Need::InstalledDep | Need::Cap(Cap::Test | Cap::Command) | Need::ProjectBins
+            if chosen.is_some() =>
+        {
+            None
+        }
         Need::ToolManagerExec | Need::Cap(Cap::Exec) if let Some(choice) = chosen => {
             return Err(Refusal::NoSourceTask {
                 source: choice.id,
@@ -1739,6 +1832,7 @@ fn rung_dispatch(
             None => None,
         },
         Need::Cap(Cap::Test) => test_rung(cascade, token, args)?,
+        Need::Cap(Cap::Command) => command_rung(cascade, token, args)?,
         Need::ProjectBins => probe_in_dirs(
             &bin_dirs(
                 cascade.tree,
@@ -1822,6 +1916,26 @@ fn test_rung(
             }
             | Refusal::NoProvider { .. },
         ) => Ok(None),
+        Err(refusal) => Err(refusal),
+    }
+}
+
+/// A native command runs locally before similarly named host executables,
+/// after project tasks and installed dependencies have had their turn.
+fn command_rung(
+    cascade: &Cascade<'_>,
+    token: &str,
+    args: &[String],
+) -> Result<Option<Dispatch>, Refusal> {
+    match plan(
+        cascade.tree,
+        cascade.project,
+        cascade.policy,
+        &Op::Command { name: token, args },
+        cascade.registry,
+    ) {
+        Ok(made) => Ok(Some(dispatched(made))),
+        Err(Refusal::NoCapability { .. } | Refusal::NoProvider { .. }) => Ok(None),
         Err(refusal) => Err(refusal),
     }
 }

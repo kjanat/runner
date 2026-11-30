@@ -2,8 +2,8 @@
 
 use runner_core::{
     Capabilities, Declared, Discovery, Ecosystem, ExecCap, Field, Frozen, Hooks, InstallCap, Kind,
-    NameShape, Provider, ProviderId, QuietSupport, Reach, RunFileCap, RunTaskCap, RuntimeCap,
-    ScriptMechanism, ScriptSupport, Signal, StandInCap, TestCap, WorkspaceCap, t,
+    NameShape, NativeCommandCap, Provider, ProviderId, QuietSupport, Reach, RunFileCap, RunTaskCap,
+    RuntimeCap, ScriptMechanism, ScriptSupport, Signal, StandInCap, TestCap, WorkspaceCap, t,
 };
 
 use super::manifest;
@@ -78,6 +78,22 @@ pub const PROVIDER: Provider = Provider {
             discovery: Discovery::Tool,
             file_flags: None,
         }),
+        // https://bun.com/docs/runtime/check, /format, /lint:
+        // --no-script forces the native command after runner's task rung.
+        commands: &[
+            NativeCommandCap {
+                name: "check",
+                argv: t!["check", "--no-script", Args],
+            },
+            NativeCommandCap {
+                name: "fmt",
+                argv: t!["fmt", "--no-script", Args],
+            },
+            NativeCommandCap {
+                name: "lint",
+                argv: t!["lint", "--no-script", Args],
+            },
+        ],
         bins: Some(super::BINS),
         workspaces: Some(WorkspaceCap {
             declarations: super::workspace::declarations,
