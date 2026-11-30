@@ -3175,7 +3175,7 @@ fn an_explicit_source_choice_runs_its_own_program() {
 }
 
 #[test]
-fn task_environment_keys_follow_the_documented_spellings() {
+fn task_environment_keys_stay_in_the_selected_scope() {
     let fixture = Fixture::new();
     let member_dir = fixture.0.root.join("rfc");
     std::fs::create_dir_all(&member_dir).unwrap();
@@ -3199,6 +3199,7 @@ fn task_environment_keys_follow_the_documented_spellings() {
     for (key, value) in [
         ("site", "bare"),
         ("package.json:site", "source"),
+        ("root:package.json#site", "root-fqn"),
         ("rfc:site", "member"),
         ("rfc:package.json#site", "fqn"),
         ("package.json#site", "undocumented"),
@@ -3229,13 +3230,37 @@ fn task_environment_keys_follow_the_documented_spellings() {
         .iter()
         .map(|(key, value)| format!("{}={}", key.to_string_lossy(), value.to_string_lossy()))
         .collect();
+    assert_eq!(env, ["RFC_SITE=member", "RFC_PACKAGE_JSON_SITE=fqn"]);
+
+    task.scope = Scope::Root;
+    let present = fixture.present(ProviderId::Npm);
+    let project = Project {
+        present: vec![present.clone()],
+        ..Project::default()
+    };
+    let plan = plan_with(
+        &tree,
+        &project,
+        &policy,
+        &present,
+        &Op::Run {
+            task: &task,
+            args: &[],
+        },
+        &REGISTRY,
+    )
+    .unwrap();
+    let env: Vec<String> = plan
+        .env
+        .iter()
+        .map(|(key, value)| format!("{}={}", key.to_string_lossy(), value.to_string_lossy()))
+        .collect();
     assert_eq!(
         env,
         [
             "SITE=bare",
             "PACKAGE_JSON_SITE=source",
-            "RFC_SITE=member",
-            "RFC_PACKAGE_JSON_SITE=fqn",
+            "ROOT_PACKAGE_JSON_SITE=root-fqn",
         ]
     );
 }

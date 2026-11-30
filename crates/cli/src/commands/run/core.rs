@@ -303,7 +303,10 @@ pub(crate) fn prepare(
     let key = if BUILTINS.contains(&token) {
         token.to_owned()
     } else {
-        task_key(ctx, &tree, &project, &policy(overrides, Some(token)), token)?
+        // Identify the task's scope before applying per-task settings. A
+        // bare token inside a member must not inherit a root task table.
+        let key = task_key(ctx, &tree, &project, &policy(overrides, None), token)?;
+        task_key(ctx, &tree, &project, &policy(overrides, Some(&key)), token)?
     };
     let mut policy = policy(overrides, Some(&key));
     project.admit(&tree, &policy, &REGISTRY);

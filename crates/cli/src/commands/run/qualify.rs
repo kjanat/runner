@@ -140,10 +140,9 @@ pub(crate) fn precheck_task(
     if runner_core::has_local_prefix(task) || super::core::BUILTINS.contains(&task) {
         return Ok(());
     }
-    let tree = super::core::tree(ctx);
-    let policy = super::core::policy(overrides, Some(task));
-    let project = super::core::project(ctx)?;
-    match super::core::selected_in(ctx, &tree, &project, &policy, task) {
+    let prepared = super::core::prepare(ctx, overrides, task)
+        .map_err(|refusal| super::dispatch::refusal_error(ctx, task, &refusal))?;
+    match prepared.selected(ctx, task) {
         Ok(Some(_)) => Ok(()),
         Ok(None) => match detect_reversed_qualifier(task) {
             Some((source, part)) => Err(reversed_qualifier_error(ctx, task, source, part)),

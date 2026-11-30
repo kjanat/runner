@@ -567,9 +567,10 @@ pub enum Refusal {
 `select` keeps only tasks of the source `policy.source` chose and refuses as
 `NoSourceTask` when another source alone defines the name; a name no task
 carries still falls through to the later rungs. A task's `[tasks.<key>].env`
-answers to `name`, `source:name`, `member:name` for a member task and the
-`scope:source#name` FQN, least specific first, the spellings the verbosity
-and stream settings use.
+answers to `name`, `source:name` and `root:source#name` for root tasks;
+member tasks answer only to `member:name` and `member:source#name`.
+These keys layer least specific first and are shared by source, package-manager,
+runtime, verbosity and stream settings. Root task tables never apply to members.
 
 A frozen install refuses as `NoLockfile` when none of the provider's
 `Signal::Lockfile` names exists in its scope, nor any path its

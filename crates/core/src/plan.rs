@@ -1093,9 +1093,9 @@ fn clamps(policy: &Policy, provider: &Provider, op: &Op<'_>) -> Vec<Clamp> {
 }
 
 /// The `[tasks.<key>]` env keys a task answers to, least specific first:
-/// `name`, `source:name`, `member:name` for a member task, and the
-/// `scope:source#name` FQN. A runner's default invocation answers to the
-/// runner's own names.
+/// root tasks use `name`, `source:name` and their FQN; member tasks use
+/// `member:name` and their FQN. A runner's default invocation answers to
+/// the runner's own names.
 fn task_env_keys(op: &Op<'_>, provider: &Provider, registry: &Registry) -> Vec<String> {
     let spellings = |provider: &Provider| -> Vec<String> {
         provider
@@ -1110,11 +1110,14 @@ fn task_env_keys(op: &Op<'_>, provider: &Provider, registry: &Registry) -> Vec<S
         Op::Run { task, .. } => {
             let labels = spellings(registry.by_id(task.source));
             let scope = task.scope.label();
-            let mut keys = vec![task.name.clone()];
-            keys.extend(labels.iter().map(|label| format!("{label}:{}", task.name)));
-            if matches!(task.scope, Scope::Member { .. }) {
-                keys.push(format!("{scope}:{}", task.name));
-            }
+            let mut keys = match task.scope {
+                Scope::Root => {
+                    let mut keys = vec![task.name.clone()];
+                    keys.extend(labels.iter().map(|label| format!("{label}:{}", task.name)));
+                    keys
+                }
+                Scope::Member { .. } => vec![format!("{scope}:{}", task.name)],
+            };
             keys.extend(
                 labels
                     .iter()

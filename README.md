@@ -652,9 +652,10 @@ env     = { NODE_ENV = "production" }
 [tasks.build.output]
 timing = false
 
-# Keys layer from least to most specific: `site` (every task by that name),
-# `package.json:site` (that source), `rfc:site` (workspace member `rfc`),
-# `rfc:package.json#site` (the name `doctor --json` prints).
+# Root task keys layer from `site` to `package.json:site` to
+# `root:package.json#site`. They do not apply to workspace members.
+# Member task keys layer from `rfc:site` to `rfc:package.json#site`
+# (the fully qualified name `doctor --json` prints).
 [tasks."rfc:site".output.task]
 stdout = false
 ```

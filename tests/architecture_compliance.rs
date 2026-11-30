@@ -1076,6 +1076,110 @@ fn qualified_task_environment_overrides_the_bare_task() {
     assert_eq!(output.stdout, b"qualified");
 }
 
+fn member_task_config_fixture(config: &str) -> Fixture {
+    let fixture = Fixture::new();
+    std::fs::create_dir_all(fixture.0.join(".git")).unwrap();
+    fixture.file(
+        "package.json",
+        r#"{"name":"root","private":true,"packageManager":"npm@11.0.0","workspaces":["app"],"scripts":{"first":"echo root"}}"#,
+    );
+    std::fs::create_dir_all(fixture.0.join("app")).unwrap();
+    fixture.file(
+        "app/package.json",
+        r#"{"name":"app","scripts":{"first":"echo member"}}"#,
+    );
+    fixture.file("Makefile", "first:\n\t@echo root-make\n");
+    fixture.program("make");
+    fixture.executable(
+        "bin/npm",
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 11.0.0; else printf 'member:%s\\n' \
+         \"$AUDIT_VALUE\"; fi\n",
+    );
+    fixture.file("runner.toml", config);
+    fixture
+}
+
+#[test]
+fn root_task_settings_do_not_escape_into_member_dispatch() {
+    let fixture = member_task_config_fixture(
+        r#"
+[env]
+AUDIT_VALUE = "project"
+[tasks.first]
+source = "make"
+pm = "bun"
+runtime.javascript = "deno"
+[tasks.first.output]
+progress = false
+[tasks.first.output.task]
+stdout = false
+[tasks.first.env]
+AUDIT_VALUE = "root-bare"
+[tasks."package.json:first".env]
+AUDIT_VALUE = "root-source"
+"#,
+    );
+    for (dir, token) in [
+        (".", "app:first"),
+        (".", "app:package.json#first"),
+        ("app", "first"),
+        ("app", "package.json:first"),
+    ] {
+        for mode in [vec!["run", token], vec!["run", "-s", token]] {
+            let mut args = vec!["--dir", dir];
+            args.extend(mode);
+            let output = fixture.run(&args, "false");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{args:?}: {stderr}");
+            assert_eq!(output.stdout, b"member:project\n", "{args:?}");
+            assert!(stderr.contains("→ package.json"), "{args:?}: {stderr}");
+        }
+
+        let output = fixture.run(&["--dir", dir, "why", token, "--json"], "false");
+        assert!(
+            output.status.success(),
+            "{dir}/{token}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["selected"]["task"]["fqn"], "app:package.json#first");
+        assert_eq!(report["output"]["stdout"], "inherit");
+    }
+}
+
+#[test]
+fn member_task_settings_override_only_their_own_scope() {
+    let fixture = member_task_config_fixture(
+        r#"
+[env]
+AUDIT_VALUE = "project"
+[tasks.first]
+source = "make"
+pm = "bun"
+[tasks.first.output.task]
+stdout = false
+[tasks.first.env]
+AUDIT_VALUE = "root"
+[tasks."app:first"]
+source = "package.json"
+pm = "npm"
+[tasks."app:first".env]
+AUDIT_VALUE = "member"
+[tasks."app:package.json#first".env]
+AUDIT_VALUE = "member-fqn"
+"#,
+    );
+    for (dir, token) in [(".", "app:first"), ("app", "first")] {
+        let output = fixture.run(&["--dir", dir, "run", token], "false");
+        assert!(
+            output.status.success(),
+            "{dir}/{token}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, b"member:member-fqn\n");
+    }
+}
+
 #[test]
 fn why_and_run_both_refuse_an_old_node_task_runtime() {
     let fixture = Fixture::new();

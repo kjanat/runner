@@ -523,6 +523,80 @@ mod tests {
     }
 
     #[test]
+    fn root_task_tables_do_not_apply_to_member_task_keys() {
+        let resolved = resolve(
+            &Invocation::default(),
+            r#"
+[tasks.lint]
+source = "make"
+pm = "npm"
+runtime.javascript = "node"
+[tasks.lint.output]
+timing = false
+[tasks."package.json:lint"]
+pm = "bun"
+runtime.javascript = "deno"
+[tasks."package.json:lint".output]
+progress = false
+"#,
+        );
+        let root = resolved.task("root:package.json#lint");
+        assert_eq!(root.source, Some(ProviderId::Make));
+        assert_eq!(root.pm, Some(ProviderId::Bun));
+        assert_eq!(root.runtime, Some(ProviderId::Deno));
+        assert!(!resolved.shows_timing_for("root:package.json#lint"));
+        assert!(!resolved.shows_progress_for("root:package.json#lint"));
+
+        for key in ["app:lint", "app:package.json#lint"] {
+            assert_eq!(resolved.task(key), crate::resolver::TaskChoice::default());
+            assert!(resolved.runtime_for(key).is_none());
+            assert!(resolved.shows_timing_for(key));
+            assert!(resolved.shows_progress_for(key));
+        }
+    }
+
+    #[test]
+    fn member_task_tables_layer_only_within_the_member() {
+        let resolved = resolve(
+            &Invocation::default(),
+            r#"
+[tasks.lint]
+source = "make"
+pm = "npm"
+[tasks."app:lint"]
+source = "package.json"
+pm = "bun"
+runtime.javascript = "deno"
+[tasks."app:lint".output]
+timing = false
+[tasks."app:package.json#lint"]
+runtime.javascript = "node"
+[tasks."app:package.json#lint".output]
+progress = false
+"#,
+        );
+        let key = "app:package.json#lint";
+        let member = resolved.task(key);
+        assert_eq!(member.source, Some(ProviderId::PackageJson));
+        assert_eq!(member.pm, Some(ProviderId::Bun));
+        assert_eq!(member.runtime, Some(ProviderId::Node));
+        assert!(!resolved.shows_timing_for(key));
+        assert!(!resolved.shows_progress_for(key));
+        assert_eq!(
+            resolved.table_for(key, |task| task.pm.is_some()),
+            "app:lint"
+        );
+        assert_eq!(
+            resolved.table_for(key, |task| task.runtime.is_some()),
+            "app:package.json#lint"
+        );
+        assert_eq!(
+            resolved.task("other:package.json#lint"),
+            crate::resolver::TaskChoice::default()
+        );
+    }
+
+    #[test]
     fn a_hash_in_a_root_task_name_keeps_its_bare_table() {
         let resolved = resolve(
             &Invocation::default(),
