@@ -809,6 +809,117 @@ fn per_task_progress_switch_hides_only_that_tasks_arrow() {
 }
 
 #[test]
+fn single_task_runs_report_timing_once_with_the_child_exit_code() {
+    if !tool_available("make") {
+        eprintln!("skipping: `make` not found on PATH");
+        return;
+    }
+    let proj = TempProject::new("single-timing").file(
+        "Makefile",
+        "greet:\n\t@printf 'TASK-OUT\\n'\nfail:\n\t@false\n",
+    );
+    for args in [
+        vec!["greet"],
+        vec!["run", "greet"],
+        vec!["run", "-s", "greet"],
+    ] {
+        let output = runner_in(proj.path(), &[], &args);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{args:?}: {stderr}");
+        assert_eq!(stdout, "TASK-OUT\n", "timing must stay on stderr");
+        assert_eq!(
+            stderr.matches("greet finished in").count(),
+            1,
+            "{args:?}: {stderr}"
+        );
+        assert!(stderr.contains("(exit 0)"), "{args:?}: {stderr}");
+    }
+    let alias = run_in(proj.path(), &[], &["greet"]);
+    let stderr = String::from_utf8_lossy(&alias.stderr);
+    assert!(alias.status.success(), "{stderr}");
+    assert_eq!(stderr.matches("greet finished in").count(), 1, "{stderr}");
+
+    let failed = run_in(proj.path(), &[], &["fail"]);
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    let code = failed.status.code().expect("make returns an exit code");
+    assert_ne!(code, 0, "the failing task must still fail");
+    assert_eq!(stderr.matches("fail finished in").count(), 1, "{stderr}");
+    assert!(stderr.contains(&format!("(exit {code})")), "{stderr}");
+}
+
+#[test]
+fn single_task_timing_obeys_output_settings_and_dry_run() {
+    if !tool_available("make") {
+        eprintln!("skipping: `make` not found on PATH");
+        return;
+    }
+    let proj = make_project("single-timing-settings");
+    for (config, args, visible) in [
+        ("[output]\ntiming = true\n", vec!["greet"], true),
+        ("[output]\ntiming = false\n", vec!["greet"], false),
+        ("[output]\ntiming = true\n", vec!["-q", "greet"], false),
+        (
+            "[output]\ntiming = true\n",
+            vec!["--dry-run", "greet"],
+            false,
+        ),
+        (
+            "[tasks.greet.output]\ntiming = false\n",
+            vec!["make:greet"],
+            false,
+        ),
+        (
+            "[output]\ntiming = false\n[tasks.greet.output]\ntiming = true\n",
+            vec!["make:greet"],
+            true,
+        ),
+        (
+            "[tasks.\"root:make#greet\".output]\ntiming = false\n",
+            vec!["greet"],
+            false,
+        ),
+    ] {
+        std::fs::write(proj.path().join("runner.toml"), config).unwrap();
+        let output = run_in(proj.path(), &[], &args);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{config} {args:?}: {stderr}");
+        assert_eq!(
+            stderr.matches("finished in").count(),
+            usize::from(visible),
+            "{config} {args:?}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn install_task_in_a_chain_has_one_timing_line() {
+    if !tool_available("make") {
+        eprintln!("skipping: `make` not found on PATH");
+        return;
+    }
+    let proj = TempProject::new("install-task-timing")
+        .file(
+            "Makefile",
+            "install:\n\t@printf 'INSTALL\\n'\ngreet:\n\t@printf 'GREET\\n'\n",
+        )
+        .file("runner.toml", "[output]\ngroups = false\n");
+    for mode in ["-s", "-p"] {
+        let output = runner_in(proj.path(), &[], &["install", mode, "greet"]);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{mode}: {stderr}");
+        assert_eq!(stdout, "INSTALL\nGREET\n", "{mode}");
+        assert_eq!(stderr.matches("finished in").count(), 2, "{mode}: {stderr}");
+        assert_eq!(
+            stderr.matches("install finished in").count(),
+            1,
+            "{mode}: {stderr}"
+        );
+    }
+}
+
+#[test]
 fn per_task_timing_switch_hides_only_that_tasks_chain_line() {
     if !tool_available("make") {
         eprintln!("skipping: `make` not found on PATH");

@@ -58,7 +58,12 @@ pub(crate) fn run(
     args: &[String],
     sink: super::WarningSink<'_>,
 ) -> Result<i32> {
-    run_with_key(ctx, overrides, task, args, sink).map(|(code, _)| code)
+    let started = std::time::Instant::now();
+    let (code, key) = run_with_key(ctx, overrides, task, args, sink)?;
+    if overrides.executes() {
+        super::emit_task_timing(overrides, &key, task, started.elapsed(), code);
+    }
+    Ok(code)
 }
 
 pub(crate) fn run_with_key(

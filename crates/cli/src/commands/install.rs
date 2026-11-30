@@ -73,13 +73,14 @@ pub(crate) fn install_pms(
     }
     if plan.pms.is_empty() {
         if let Some(task) = task {
-            return super::run::run(
+            return super::run::run_with_key(
                 ctx,
                 overrides,
                 &format!("{}:{}", task.source.label(), task.name),
                 &[],
                 sink,
-            );
+            )
+            .map(|(code, _)| code);
         }
         return Ok(0);
     }

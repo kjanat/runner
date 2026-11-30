@@ -620,7 +620,7 @@ errors   = true  # runner's error text; a failed command still fails
 summary  = true  # the roll-up after a chain
 progress = true  # the `→ source task` line
 groups   = true  # final Actions replay; terminal prefixes outside Actions
-timing   = true  # each chain task's timing line
+timing   = true  # each task's timing line, including single-task runs
 
 [output.tool]
 quiet = false  # pass the tool its own quiet flag (npm --silent, make -s)
