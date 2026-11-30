@@ -1218,17 +1218,25 @@ esac
 
 #[test]
 fn external_cargo_aliases_keep_their_origin_and_do_not_shadow_project_tasks() {
-    for source in [".cargo/config.toml", "cargo-home/config.toml"] {
+    for (source, relative_home) in [
+        (".cargo/config.toml", false),
+        ("cargo-home/config.toml", false),
+        ("cargo-home/config.toml", true),
+    ] {
         let fixture = cargo_alias_collision_fixture(source);
+        let cargo_home = if relative_home {
+            PathBuf::from("../cargo-home")
+        } else {
+            fixture.0.join("cargo-home")
+        };
         let run = |args: &[&str]| {
             support::command(env!("CARGO_BIN_EXE_runner"))
                 .env_clear()
                 .env("PATH", fixture.0.join("bin"))
                 .env("HOME", &fixture.0)
-                .env("CARGO_HOME", fixture.0.join("cargo-home"))
+                .env("CARGO_HOME", &cargo_home)
                 .env("RUNNER_DOWNLOAD", "false")
-                .current_dir(&fixture.0)
-                .args(["--dir", "project"])
+                .current_dir(fixture.0.join("project"))
                 .args(args)
                 .output()
                 .unwrap()

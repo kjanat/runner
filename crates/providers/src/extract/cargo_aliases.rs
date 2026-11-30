@@ -104,12 +104,13 @@ fn pick_config_in(dir: &Path) -> Option<PathBuf> {
 /// Resolve `$CARGO_HOME`, falling back to the platform default
 /// (`~/.cargo`) when unset.
 fn cargo_home() -> Option<PathBuf> {
-    if let Ok(value) = std::env::var("CARGO_HOME")
-        && !value.is_empty()
-    {
-        return std::path::absolute(value).ok();
-    }
-    std::env::home_dir().map(|home| home.join(".cargo"))
+    let home = std::env::var_os("CARGO_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::home_dir().map(|home| home.join(".cargo")))?;
+    // `absolute` alone retains `..`, which could make an external home
+    // look like a child of the project during source-origin comparisons.
+    Some(home.canonicalize().unwrap_or(home))
 }
 
 /// Extract merged + recursion-expanded aliases starting at `dir`.
