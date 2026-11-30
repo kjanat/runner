@@ -369,7 +369,7 @@ pub struct TestCap {
 
 pub struct NativeCommandCap {
     pub name: &'static str, // exact command accepted after project tasks and dependencies
-    pub argv: Template,    // ["fmt", "--no-script", Args]; always local
+    pub argv: Template,     // ["fmt", "--no-script", Args]; always local
 }
 
 pub struct BinsCap {
