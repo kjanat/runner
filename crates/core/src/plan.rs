@@ -2017,7 +2017,13 @@ pub fn ranked_tasks<'a>(
         .map(|task| {
             (
                 task,
-                task_rank(cascade.policy, cascade.project, cascade.registry, task),
+                task_rank(
+                    cascade.tree,
+                    cascade.policy,
+                    cascade.project,
+                    cascade.registry,
+                    task,
+                ),
             )
         })
         .collect();
@@ -2034,6 +2040,9 @@ pub struct TaskRank {
     pub by_package_manager: bool,
     /// The source's position in the dispatching provider's sources.
     pub dispatch_order: usize,
+    /// Whether the task's declaring file is outside the project root.
+    /// Project tasks outrank inherited tasks before provider priority is considered.
+    pub external: bool,
     /// The source's own task priority.
     pub priority: u8,
     /// The source.
@@ -2120,8 +2129,15 @@ fn scope_rank(current: &Scope, scope: &Scope) -> u8 {
 
 /// The order same-named tasks are tried: the sources the chosen runtime
 /// dispatches, then those a chosen package manager dispatches, each in that
-/// provider's order, then registry order, with aliases last.
-fn task_rank(policy: &Policy, project: &Project, registry: &Registry, task: &Task) -> TaskRank {
+/// provider's order, then project tasks before external tasks, then source
+/// priority and registry order, with aliases last.
+fn task_rank(
+    tree: &Tree,
+    policy: &Policy,
+    project: &Project,
+    registry: &Registry,
+    task: &Task,
+) -> TaskRank {
     let position = |choice: &Choice| {
         registry
             .effective(choice.id, project, &task.scope)
@@ -2154,6 +2170,11 @@ fn task_rank(policy: &Policy, project: &Project, registry: &Registry, task: &Tas
         tier,
         by_package_manager,
         dispatch_order,
+        external: task
+            .detail
+            .source
+            .as_ref()
+            .is_some_and(|source| !source.starts_with(&tree.root)),
         priority: registry
             .effective(task.source, project, &task.scope)
             .caps
@@ -3228,13 +3249,28 @@ mod tests {
             ..Policy::default()
         };
         let task = task("build");
+        let tree = tree();
         assert_eq!(
-            super::task_rank(&policy, &project, &Registry(PROVIDERS), &task).tier,
-            super::task_rank(&Policy::default(), &project, &Registry(PROVIDERS), &task).tier
+            super::task_rank(&tree, &policy, &project, &Registry(PROVIDERS), &task).tier,
+            super::task_rank(
+                &tree,
+                &Policy::default(),
+                &project,
+                &Registry(PROVIDERS),
+                &task
+            )
+            .tier
         );
         assert!(
-            super::task_rank(&policy, &Project::default(), &Registry(PROVIDERS), &task).tier
-                < super::task_rank(&policy, &project, &Registry(PROVIDERS), &task).tier
+            super::task_rank(
+                &tree,
+                &policy,
+                &Project::default(),
+                &Registry(PROVIDERS),
+                &task
+            )
+            .tier
+                < super::task_rank(&tree, &policy, &project, &Registry(PROVIDERS), &task).tier
         );
     }
 

@@ -1180,6 +1180,122 @@ AUDIT_VALUE = "member-fqn"
     }
 }
 
+fn cargo_alias_collision_fixture(source: &str) -> Fixture {
+    let fixture = Fixture::new();
+    std::fs::create_dir_all(fixture.0.join("project/.git")).unwrap();
+    std::fs::create_dir_all(fixture.0.join("project/.cargo")).unwrap();
+    std::fs::create_dir_all(fixture.0.join(source).parent().unwrap()).unwrap();
+    fixture.file(
+        source,
+        "[alias]\nlint = 'clippy'\nexternal_only = 'fmt --check'\n",
+    );
+    fixture.file(
+        "project/Cargo.toml",
+        "[package]\nname = 'project'\nversion = '0.1.0'\n",
+    );
+    fixture.file(
+        "project/.cargo/config.toml",
+        "[alias]\nproject_only = 'test'\n",
+    );
+    fixture.file("project/mise.toml", "[tasks.lint]\nrun = 'echo project'\n");
+    fixture.executable(
+        "bin/cargo",
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 1.90.0; else printf 'cargo:%s\\n' \
+         \"$*\"; fi\n",
+    );
+    fixture.executable(
+        "bin/mise",
+        r#"#!/bin/sh
+case "$1" in
+  --version) echo 2026.1.0;;
+  tasks) printf '[{"name":"lint","source":"%s/mise.toml","run":["echo project"]}]\n' "$PWD";;
+  run) printf 'mise:%s\n' "$*";;
+esac
+"#,
+    );
+    fixture
+}
+
+#[test]
+fn external_cargo_aliases_keep_their_origin_and_do_not_shadow_project_tasks() {
+    for source in [".cargo/config.toml", "cargo-home/config.toml"] {
+        let fixture = cargo_alias_collision_fixture(source);
+        let run = |args: &[&str]| {
+            support::command(env!("CARGO_BIN_EXE_runner"))
+                .env_clear()
+                .env("PATH", fixture.0.join("bin"))
+                .env("HOME", &fixture.0)
+                .env("CARGO_HOME", fixture.0.join("cargo-home"))
+                .env("RUNNER_DOWNLOAD", "false")
+                .current_dir(&fixture.0)
+                .args(["--dir", "project"])
+                .args(args)
+                .output()
+                .unwrap()
+        };
+
+        let output = run(&["why", "lint", "--json"]);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            report["selected"]["task"]["kind"], "mise",
+            "{source}: {report}"
+        );
+        assert_eq!(report["selected"]["match"]["rank"]["origin"], "project");
+        let cargo = report["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|candidate| candidate["task"]["kind"] == "cargo")
+            .unwrap_or_else(|| panic!("external Cargo candidate missing: {source}: {report}"));
+        assert_eq!(
+            cargo["task"]["source"],
+            fixture.0.join(source).display().to_string()
+        );
+        assert_eq!(cargo["match"]["rank"]["origin"], "external");
+        assert!(
+            report["decision"]["reason"]
+                .as_str()
+                .unwrap()
+                .contains("external configuration")
+        );
+
+        for (args, expected) in [
+            (vec!["run", "lint"], "mise:run lint\n"),
+            (vec!["run", "cargo:lint"], "cargo:lint\n"),
+            (vec!["--source", "cargo", "run", "lint"], "cargo:lint\n"),
+            (vec!["run", "external_only"], "cargo:external_only\n"),
+        ] {
+            let output = run(&args);
+            assert!(
+                output.status.success(),
+                "{source}/{args:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout),
+                expected,
+                "{source}/{args:?}"
+            );
+        }
+        let human = run(&["why", "lint"]);
+        assert!(
+            human.status.success(),
+            "{}",
+            String::from_utf8_lossy(&human.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&human.stdout);
+        assert!(
+            stdout.contains("origin=project") && stdout.contains("origin=external"),
+            "{stdout}"
+        );
+    }
+}
+
 #[test]
 fn why_and_run_both_refuse_an_old_node_task_runtime() {
     let fixture = Fixture::new();

@@ -319,8 +319,13 @@ provider, path, reason, runtime-choice origin and compatible runtime providers.
 The core derives alternatives from effective capabilities in the file's scope.
 Clients offer the alternatives their own interfaces support. Observation hooks
 preserve read and parse errors. A missing optional file contributes no
-evidence. `task_priority` orders otherwise unranked task sources. Provider
-defaults rank candidates; they do not remove later cascade rungs. When a task
+evidence. Same-named tasks in a scope first honor an explicitly chosen
+dispatcher, then prefer declarations inside the project root over external
+configuration, before `task_priority` orders their sources. Cargo aliases keep
+their own declaring config through hierarchy merges and recursive expansion;
+an unrelated project-local config cannot turn a parent or `$CARGO_HOME` alias
+into a project task. Explicit source selection still reaches external aliases.
+Provider defaults rank candidates; they do not remove later cascade rungs. When a task
 source has no present package manager to run it, resolution takes the first
 supporting one on `PATH` in `probe_priority` order. A provider is shaped for the op before its
 `before_plan` hook runs, so a hook can only refuse an op the provider could

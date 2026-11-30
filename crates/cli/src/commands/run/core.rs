@@ -276,6 +276,8 @@ pub(crate) fn rank_reason(ranked: &[(&Task, TaskRank)]) -> &'static str {
         "the chosen runtime dispatches it"
     } else if first.dispatch_order != second.dispatch_order {
         "the dispatching provider lists its source first"
+    } else if first.external != second.external {
+        "it is declared in the project, while the other task comes from external configuration"
     } else if first.priority != second.priority {
         "its source has the higher task priority"
     } else if first.source != second.source {
