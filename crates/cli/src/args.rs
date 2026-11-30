@@ -1694,14 +1694,14 @@ mod tests {
             .map(|c| c.get_value().to_string_lossy().into_owned())
             .collect();
 
-        assert!(values.contains(&"site".to_string()));
-        assert!(values.contains(&"check".to_string()));
-        assert!(values.contains(&"hello".to_string()));
+        assert!(values.iter().any(|value| value == "site"));
+        assert!(values.iter().any(|value| value == "check"));
+        assert!(values.iter().any(|value| value == "hello"));
         assert!(
-            values.contains(&"root:site".to_string()),
+            values.iter().any(|value| value == "root:site"),
             "the shadowed root task stays reachable: {values:?}"
         );
-        assert!(values.contains(&"web:site".to_string()));
+        assert!(values.iter().any(|value| value == "web:site"));
         assert_eq!(values.iter().filter(|v| *v == "site").count(), 1);
 
         let order = |value: &str| {
@@ -1733,10 +1733,10 @@ mod tests {
             1,
             "bare 'test' should appear exactly once"
         );
-        assert!(values.contains(&"package.json:test".to_string()));
-        assert!(values.contains(&"make:test".to_string()));
-        assert!(values.contains(&"build".to_string()));
-        assert!(!values.contains(&"package.json:build".to_string()));
+        assert!(values.iter().any(|value| value == "package.json:test"));
+        assert!(values.iter().any(|value| value == "make:test"));
+        assert!(values.iter().any(|value| value == "build"));
+        assert!(!values.iter().any(|value| value == "package.json:build"));
     }
 
     #[test]
@@ -1758,14 +1758,14 @@ mod tests {
             "bare 'build' should appear exactly once"
         );
         assert!(
-            !values.contains(&"package.json:build".to_string()),
+            !values.iter().any(|value| value == "package.json:build"),
             "the package.json passthrough should not surface a qualified form"
         );
         assert!(
-            !values.contains(&"turbo.json:build".to_string()),
+            !values.iter().any(|value| value == "turbo.json:build"),
             "with the package.json source swallowed, no qualified form is needed"
         );
-        assert!(values.contains(&"fmt".to_string()));
+        assert!(values.iter().any(|value| value == "fmt"));
     }
 
     #[test]
@@ -1781,17 +1781,17 @@ mod tests {
             .map(|c| c.get_value().to_string_lossy().into_owned())
             .collect();
 
-        assert!(values.contains(&"build".to_string()));
+        assert!(values.iter().any(|value| value == "build"));
         assert!(
-            !values.contains(&"package.json:build".to_string()),
+            !values.iter().any(|value| value == "package.json:build"),
             "package.json must remain swallowed even when other runners share the name"
         );
         assert!(
-            values.contains(&"make:build".to_string()),
+            values.iter().any(|value| value == "make:build"),
             "Makefile is a real definition, not a passthrough, keep its qualified form"
         );
         assert!(
-            values.contains(&"turbo:build".to_string()),
+            values.iter().any(|value| value == "turbo:build"),
             "turbo.json must keep a qualified form to disambiguate from Makefile"
         );
     }
@@ -1814,13 +1814,13 @@ mod tests {
             .map(|c| c.get_value().to_string_lossy().into_owned())
             .collect();
 
-        assert!(values.contains(&"build".to_string()));
+        assert!(values.iter().any(|value| value == "build"));
         assert!(
-            values.contains(&"package.json:build".to_string()),
+            values.iter().any(|value| value == "package.json:build"),
             "a real package.json script must surface its qualified form for disambiguation"
         );
         assert!(
-            values.contains(&"turbo:build".to_string()),
+            values.iter().any(|value| value == "turbo:build"),
             "the turbo.json source must surface its qualified form when a real twin exists"
         );
     }
@@ -1856,8 +1856,8 @@ mod tests {
             1,
             "bare 'build' should appear exactly once"
         );
-        assert!(values.contains(&"package.json:build".to_string()));
-        assert!(values.contains(&"turbo:build".to_string()));
+        assert!(values.iter().any(|value| value == "package.json:build"));
+        assert!(values.iter().any(|value| value == "turbo:build"));
     }
 
     #[test]
@@ -1887,11 +1887,11 @@ mod tests {
             .map(|c| c.get_value().to_string_lossy().into_owned())
             .collect();
         assert!(
-            !values.contains(&"package.json:build".to_string()),
+            !values.iter().any(|value| value == "package.json:build"),
             "the suppressed passthrough must not surface a qualified form"
         );
-        assert!(values.contains(&"make:build".to_string()));
-        assert!(values.contains(&"turbo:build".to_string()));
+        assert!(values.iter().any(|value| value == "make:build"));
+        assert!(values.iter().any(|value| value == "turbo:build"));
     }
 
     #[test]

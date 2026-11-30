@@ -517,12 +517,28 @@ mod tests {
                 .collect()
         };
 
-        assert!(names(runner_core::Scope::Root).contains(&"bb".to_string()));
+        assert!(
+            names(runner_core::Scope::Root)
+                .iter()
+                .any(|name| name == "bb")
+        );
         let without_own = names(member.clone());
-        assert!(!without_own.contains(&"bb".to_string()), "{without_own:?}");
-        assert!(without_own.contains(&"test".to_string()), "{without_own:?}");
-        assert!(!without_own.contains(&"t".to_string()), "{without_own:?}");
-        assert!(without_own.contains(&"b".to_string()), "{without_own:?}");
+        assert!(
+            !without_own.iter().any(|name| name == "bb"),
+            "{without_own:?}"
+        );
+        assert!(
+            without_own.iter().any(|name| name == "test"),
+            "{without_own:?}"
+        );
+        assert!(
+            !without_own.iter().any(|name| name == "t"),
+            "{without_own:?}"
+        );
+        assert!(
+            without_own.iter().any(|name| name == "b"),
+            "{without_own:?}"
+        );
 
         fs::write(
             member_dir.join(".cargo").join("config.toml"),
