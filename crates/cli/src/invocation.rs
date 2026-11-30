@@ -725,9 +725,10 @@ mod tests {
         let mut out = Vec::new();
         variables(&command, "", &mut out);
         assert!(
-            out.contains(&"sequential=RUNNER_RUN_SEQUENTIAL".to_owned()),
+            out.iter()
+                .any(|line| line == "sequential=RUNNER_RUN_SEQUENTIAL"),
             "{out:#?}"
         );
-        assert!(out.contains(&"pm=RUNNER_PM".to_owned()), "{out:#?}");
+        assert!(out.iter().any(|line| line == "pm=RUNNER_PM"), "{out:#?}");
     }
 }

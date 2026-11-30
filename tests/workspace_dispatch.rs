@@ -171,11 +171,11 @@ fn inside_a_member_its_makefile_is_read_and_the_roots_is_qualified() {
     let lines = stdout_lines(&output);
     for expected in ["build", "serve", "root:build", "lint"] {
         assert!(
-            lines.contains(&expected.to_string()),
+            lines.iter().any(|line| line == expected),
             "{expected}: {lines:?}"
         );
     }
-    assert!(!lines.contains(&"root:lint".to_string()), "{lines:?}");
+    assert!(!lines.iter().any(|line| line == "root:lint"), "{lines:?}");
 }
 
 #[test]
@@ -187,7 +187,7 @@ fn from_the_root_a_member_makefile_is_member_qualified() {
     let lines = stdout_lines(&output);
     for expected in ["build", "lint", "rfc:build", "rfc:serve"] {
         assert!(
-            lines.contains(&expected.to_string()),
+            lines.iter().any(|line| line == expected),
             "{expected}: {lines:?}"
         );
     }

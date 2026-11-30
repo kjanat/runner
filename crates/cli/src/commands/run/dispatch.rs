@@ -1043,7 +1043,11 @@ mod tests {
         );
 
         assert_eq!(command.get_program().to_string_lossy(), "just");
-        assert!(command_args(&command).contains(&"deno:importsmap".to_string()));
+        assert!(
+            command_args(&command)
+                .iter()
+                .any(|arg| arg == "deno:importsmap")
+        );
     }
 
     #[test]
@@ -1066,7 +1070,7 @@ mod tests {
                 .unwrap_or_else(|e| panic!("FQN {token} should dispatch: {e:#}")),
             );
             assert_eq!(command.get_program().to_string_lossy(), "just");
-            assert!(command_args(&command).contains(&"fmt".to_string()));
+            assert!(command_args(&command).iter().any(|arg| arg == "fmt"));
         }
     }
 

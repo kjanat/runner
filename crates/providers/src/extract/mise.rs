@@ -1942,17 +1942,17 @@ mod tests {
         let from_root = extract_tasks(root).expect("root extraction succeeds").tasks;
 
         assert!(
-            names(&from_member).contains(&"web-build".to_string()),
+            names(&from_member).iter().any(|name| name == "web-build"),
             "a member must list what it declares; got {:?}",
             names(&from_member),
         );
         assert!(
-            names(&from_member).contains(&"repo-lint".to_string()),
+            names(&from_member).iter().any(|name| name == "repo-lint"),
             "a root task seen from a member keeps its root scope; got {:?}",
             names(&from_member),
         );
         assert!(
-            names(&from_root).contains(&"repo-lint".to_string()),
+            names(&from_root).iter().any(|name| name == "repo-lint"),
             "the root must still list its own tasks; got {:?}",
             names(&from_root),
         );
