@@ -491,6 +491,9 @@ struct WhyTask<'a> {
     #[schemars(description = "Output globs the source declares for up-to-date checks.")]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     outputs: Vec<&'a str>,
+    #[schemars(description = "The source tracks completion with an automatic output stamp.")]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    outputs_auto: bool,
     #[schemars(description = "Script file backing the task.")]
     #[serde(skip_serializing_if = "Option::is_none")]
     file: Option<&'a str>,
@@ -685,6 +688,7 @@ fn task_report<'a>(task: &'a Task, ctx: &'a ProjectContext) -> WhyTask<'a> {
         usage: task.detail.usage.as_deref(),
         sources: task.detail.sources.iter().map(String::as_str).collect(),
         outputs: task.detail.outputs.iter().map(String::as_str).collect(),
+        outputs_auto: task.detail.outputs_auto,
         file: task.detail.file.as_deref(),
         timeout: task.detail.timeout.as_deref(),
     }
@@ -820,6 +824,9 @@ fn print_detail(task: &Task, ctx: &ProjectContext) {
     }
     if !detail.outputs.is_empty() {
         lines.push(("outputs", detail.outputs.join(", ")));
+    }
+    if detail.outputs_auto {
+        lines.push(("outputs", "automatic completion stamp".to_owned()));
     }
     if let Some(file) = &detail.file {
         lines.push(("file", file.clone()));
@@ -1424,6 +1431,20 @@ mod tests {
             "note must name the source that won: {}",
             json["runtime"]["note"]
         );
+    }
+
+    #[test]
+    fn report_preserves_automatic_outputs_without_inventing_output_paths() {
+        let mut verify = task("verify", ProviderId::Mise);
+        verify.detail.sources = vec!["src/**/*.go".to_owned()];
+        verify.detail.outputs_auto = true;
+        let ctx = context(vec![verify]);
+
+        let json = report("verify", None, &ResolutionOverrides::default(), &ctx);
+        let detail = &json["selected"]["task"];
+        assert_eq!(detail["sources"], serde_json::json!(["src/**/*.go"]));
+        assert_eq!(detail["outputs_auto"], true);
+        assert!(detail.get("outputs").is_none());
     }
 
     #[test]

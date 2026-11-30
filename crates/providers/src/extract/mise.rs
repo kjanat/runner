@@ -294,9 +294,40 @@ struct MiseJsonTask {
     #[serde(default)]
     sources: Vec<String>,
     #[serde(default)]
-    outputs: Vec<String>,
+    outputs: MiseOutputs,
     #[serde(default)]
     timeout: Option<Scalar>,
+}
+
+/// Mise reports explicit output paths or an internally managed completion
+/// stamp. The stamp is not a path in the project and must not be rendered as
+/// one. A single path is also accepted by mise's configuration format.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum MiseOutputs {
+    Paths(Vec<String>),
+    Path(String),
+    Automatic { auto: bool },
+}
+
+impl Default for MiseOutputs {
+    fn default() -> Self {
+        Self::Paths(Vec::new())
+    }
+}
+
+impl MiseOutputs {
+    fn paths(&self) -> Vec<String> {
+        match self {
+            Self::Paths(paths) => paths.clone(),
+            Self::Path(path) => vec![path.clone()],
+            Self::Automatic { .. } => Vec::new(),
+        }
+    }
+
+    const fn is_auto(&self) -> bool {
+        matches!(self, Self::Automatic { auto: true })
+    }
 }
 
 /// One `depends`/`depends_post`/`wait_for` element. A bare task name is a
@@ -425,7 +456,8 @@ impl MiseJsonTask {
                 .map(str::to_owned),
             file: self.file.clone(),
             sources: self.sources.clone(),
-            outputs: self.outputs.clone(),
+            outputs: self.outputs.paths(),
+            outputs_auto: self.outputs.is_auto(),
             timeout: self.timeout.as_ref().map(ToString::to_string),
         }
     }
@@ -1740,9 +1772,63 @@ mod tests {
                     file: None,
                     sources: vec!["src/**/*.rs".to_string()],
                     outputs: vec!["target/out".to_string()],
+                    outputs_auto: false,
                     timeout: Some("10m".to_string()),
                 }),
             }],
+        );
+    }
+
+    #[test]
+    fn automatic_outputs_keep_the_entire_task_list_and_output_metadata() {
+        let dir = TempDir::new("mise-cli-auto-outputs");
+        let project = dir.path().canonicalize().expect("project path");
+        let source = project.join("mise.toml");
+        let payload = serde_json::json!([
+            {
+                "name": "verify", "source": source, "aliases": ["v"],
+                "run": ["go test ./..."], "sources": ["src/**/*.go"],
+                "outputs": { "auto": true }
+            },
+            { "name": "build", "source": source, "outputs": ["dist/**", "!dist/cache/**"] },
+            { "name": "inspect", "source": source, "outputs": [] },
+            { "name": "legacy", "source": source },
+            { "name": "single", "source": source, "outputs": "report.json" }
+        ]);
+
+        let tasks = parse_cli_output(&serde_json::to_vec(&payload).unwrap(), &project)
+            .expect("automatic outputs must not discard otherwise valid tasks");
+        assert_eq!(
+            tasks.iter().map(ExtractedTask::name).collect::<Vec<_>>(),
+            ["build", "inspect", "legacy", "single", "v", "verify"]
+        );
+        let detail = |name: &str| {
+            tasks
+                .iter()
+                .find_map(|task| match task {
+                    ExtractedTask::Recipe {
+                        name: task_name,
+                        detail,
+                        ..
+                    } if task_name == name => Some(detail.as_ref()),
+                    _ => None,
+                })
+                .expect("recipe stays discoverable")
+        };
+        assert!(detail("verify").outputs_auto);
+        assert_eq!(detail("verify").outputs, [] as [String; 0]);
+        assert_eq!(detail("verify").sources, ["src/**/*.go"]);
+        assert_eq!(detail("build").outputs, ["dist/**", "!dist/cache/**"]);
+        assert_eq!(detail("single").outputs, ["report.json"]);
+        for name in ["build", "inspect", "legacy", "single"] {
+            assert!(!detail(name).outputs_auto, "{name} has no automatic stamp");
+        }
+        assert_eq!(
+            tasks.iter().find(|task| task.name() == "v"),
+            Some(&ExtractedTask::Alias {
+                name: "v".to_owned(),
+                target: "verify".to_owned()
+            })
         );
     }
 

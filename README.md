@@ -761,6 +761,10 @@ Cargo aliases from .cargo/config.toml
 pyproject.toml [project.scripts] (run via uv / poetry / pipenv)
 ```
 
+Mise tasks with automatic outputs stay discoverable alongside tasks with explicit
+output paths. `runner why <task>` reports the automatic completion stamp separately
+from file paths; `--json` exposes it as `outputs_auto: true`.
+
 It also understands monorepo/workspace context from:
 
 ```text

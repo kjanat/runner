@@ -71,6 +71,8 @@ pub struct TaskDetail {
     pub sources: Vec<String>,
     /// Output globs.
     pub outputs: Vec<String>,
+    /// The source tracks completion with an automatic stamp instead of output paths.
+    pub outputs_auto: bool,
     /// Timeout in the tool's own syntax.
     pub timeout: Option<String>,
 }
