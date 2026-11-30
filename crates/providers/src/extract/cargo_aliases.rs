@@ -146,6 +146,12 @@ fn find_local_anchor(dir: &Path) -> Option<PathBuf> {
         })
 }
 
+fn is_cargo_default(alias: &ExtractedAlias) -> bool {
+    BUILTINS.iter().any(|(short, canonical)| {
+        alias.expansion == [*canonical] && (alias.name == *short || alias.name == *canonical)
+    })
+}
+
 /// Read every config in `paths` (in cargo's discovery order: deepest first)
 /// and produce a single alias table where deeper entries win, built-in
 /// aliases fill names no user alias takes, and built-in commands stay
@@ -284,6 +290,7 @@ pub fn tasks(
         .into_iter()
         .filter(|entry| {
             present.scope == runner_core::Scope::Root
+                || is_cargo_default(entry)
                 || entry
                     .source
                     .as_ref()
@@ -573,7 +580,7 @@ mod tests {
         fs::create_dir_all(root.join(".cargo")).unwrap();
         fs::write(
             root.join(".cargo").join("config.toml"),
-            "[alias]\nbb = \"build\"\nt = \"test --workspace\"\n",
+            "[alias]\nb = \"build\"\nbb = \"build\"\nt = \"test --workspace\"\n",
         )
         .unwrap();
         fs::create_dir_all(member_dir.join(".cargo")).unwrap();
@@ -646,5 +653,11 @@ mod tests {
             Some(member_dir.join(".cargo").join("config.toml").as_path())
         );
         assert!(!member_tasks.iter().any(|task| task.name == "bb"));
+        let builtin = member_tasks.iter().find(|task| task.name == "b").unwrap();
+        assert_eq!(builtin.alias_of.as_deref(), Some("build"));
+        assert_eq!(
+            builtin.detail.source.as_deref(),
+            Some(root.join(".cargo/config.toml").as_path())
+        );
     }
 }
