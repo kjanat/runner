@@ -302,17 +302,55 @@ pub(crate) fn prepare(
 ) -> Result<Prepared, runner_core::Refusal> {
     let tree = tree(ctx);
     let mut project = project(ctx)?;
+    let mut selected_scope = None;
     let key = if BUILTINS.contains(&token) {
-        token.to_owned()
+        Some(token.to_owned())
     } else {
         // Identify the task's scope before applying per-task settings. A
         // bare token inside a member must not inherit a root task table.
-        let key = task_key(ctx, &tree, &project, &policy(overrides, None), token)?;
-        task_key(ctx, &tree, &project, &policy(overrides, Some(&key)), token)?
+        let mut scope_policy = policy(overrides, None);
+        // A task table may override a project-wide source choice. Invocation
+        // source choices still constrain the scope search.
+        if scope_policy
+            .source
+            .as_ref()
+            .is_some_and(|choice| matches!(choice.from, Layer::ConfigFile(_)))
+        {
+            scope_policy.source = None;
+        }
+        let scoped = match selected_in(ctx, &tree, &project, &scope_policy, token) {
+            Ok(Some(task)) => {
+                selected_scope = Some(task);
+                Some(task.display_name().into_owned())
+            }
+            Err(runner_core::Refusal::Ambiguous { .. }) => None,
+            Ok(None)
+            | Err(
+                runner_core::Refusal::NotFound { .. } | runner_core::Refusal::NoSourceTask { .. },
+            ) => Some(token.to_owned()),
+            Err(error) => return Err(error),
+        };
+        scoped
+            .map(|key| {
+                let policy = policy(overrides, Some(&key));
+                selected_scope.map_or_else(
+                    || task_key(ctx, &tree, &project, &policy, token),
+                    |scope| task_key_in_scope(ctx, &tree, &project, &policy, token, scope),
+                )
+            })
+            .transpose()?
     };
-    let mut policy = policy(overrides, Some(&key));
+    let mut policy = policy(overrides, key.as_deref());
+    if let Some(scope) = selected_scope {
+        task_key_in_scope(ctx, &tree, &project, &policy, token, scope)?;
+    }
     project.admit(&tree, &policy, &REGISTRY);
-    let requested = overrides.host_verbosity_for(&key);
+    let requested = key.as_deref().map_or_else(
+        || crate::tool::HostVerbosity {
+            diagnostics: overrides.output_for(None).tool,
+        },
+        |key| overrides.host_verbosity_for(key),
+    );
     if !overrides.executes() && policy.download == runner_core::Download::Ask {
         policy.download = runner_core::Download::Allow;
     }
@@ -394,7 +432,7 @@ impl Prepared {
     ) -> Result<(runner_core::Rung, runner_core::Dispatch), runner_core::Refusal> {
         let overrides = &overrides.previewing();
         let key = task_key(ctx, &self.tree, &self.project, &self.policy, token)?;
-        let mut policy = policy(overrides, Some(&key));
+        let mut policy = self.policy.clone();
         policy.download = runner_core::Download::Allow;
         let dep = |name: &str| {
             super::local_dep::installed_binary(ctx, name).map_err(|error| {
@@ -527,6 +565,34 @@ fn task_key(
         ) => Ok(token.to_owned()),
         Err(error) => Err(error),
     }
+}
+
+/// Apply a task table within the scope that selected it. A source pin may
+/// choose another provider there, but cannot move a root table onto a member
+/// (or a member table onto the root) just because that source defines the name.
+fn task_key_in_scope(
+    ctx: &ProjectContext,
+    tree: &Tree,
+    project: &Project,
+    policy: &Policy,
+    token: &str,
+    scope: &Task,
+) -> Result<String, runner_core::Refusal> {
+    let ranked = match ranked_in(ctx, tree, project, policy, token) {
+        Ok(ranked) => ranked,
+        Err(runner_core::Refusal::NoSourceTask { .. }) => Vec::new(),
+        Err(error) => return Err(error),
+    };
+    let Some((selected, _)) = ranked.first() else {
+        return Ok(scope.display_name().into_owned());
+    };
+    if !selected.same_scope(scope) {
+        return Err(runner_core::Refusal::NoSourceTask {
+            source: selected.source,
+            name: scope.name.clone(),
+        });
+    }
+    Ok(super::task_output_key(selected))
 }
 
 /// The env layers, with the tool layer keyed by provider.

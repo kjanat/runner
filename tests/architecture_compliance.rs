@@ -1180,6 +1180,85 @@ AUDIT_VALUE = "member-fqn"
     }
 }
 
+#[test]
+fn source_specific_task_pins_survive_scoped_selection_and_preview() {
+    for key in ["package.json:first", "root:package.json#first"] {
+        let fixture = Fixture::new();
+        fixture.file("Makefile", "first:\n\t@echo make\n");
+        fixture.file(
+            "runner.toml",
+            &format!("[tasks.\"{key}\"]\nsource = 'make'\n"),
+        );
+        fixture.executable(
+            "bin/make",
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 11.0.0; else printf 'make:%s\\n' \
+             \"$*\"; fi\n",
+        );
+        let run = fixture.run(&["run", "first"], "false");
+        assert!(
+            run.status.success(),
+            "{key}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert_eq!(run.stdout, b"make:first\n", "{key}");
+
+        let why = fixture.run(&["why", "first", "--json"], "false");
+        assert!(
+            why.status.success(),
+            "{key}: {}",
+            String::from_utf8_lossy(&why.stderr)
+        );
+        let report: serde_json::Value = serde_json::from_slice(&why.stdout).unwrap();
+        assert_eq!(
+            report["selected"]["task"]["kind"], "make",
+            "{key}: {report}"
+        );
+        assert_eq!(
+            report["selected"]["task"]["resolved"], "make first",
+            "{key}: {report}"
+        );
+    }
+}
+
+#[test]
+fn per_task_source_pins_cannot_move_between_root_and_member_scopes() {
+    let fixture = member_task_config_fixture("[tasks.first]\nsource = 'package.json'\n");
+    fixture.file(
+        "package.json",
+        r#"{"name":"root","private":true,"packageManager":"npm@11.0.0","workspaces":["app"]}"#,
+    );
+    for (dir, config) in [
+        (".", "[tasks.first]\nsource = 'package.json'\n"),
+        (".", "[tasks.\"make:first\"]\nsource = 'package.json'\n"),
+        ("app", "[tasks.\"app:first\"]\nsource = 'make'\n"),
+        (
+            "app",
+            "[tasks.\"app:package.json#first\"]\nsource = 'make'\n",
+        ),
+    ] {
+        fixture.file("runner.toml", config);
+        for verb in ["run", "why"] {
+            let output = fixture.run(&["--dir", dir, verb, "first"], "false");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success(), "{dir}/{verb}/{config}: {stderr}");
+            assert!(
+                stderr.contains("defines no task named \"first\""),
+                "{dir}/{verb}: {stderr}"
+            );
+            fixture.assert_not_executed();
+        }
+    }
+    // Invocation-level source selection is still allowed to select another scope.
+    fixture.file("runner.toml", "");
+    let explicit = fixture.run(&["--source", "package.json", "run", "first"], "false");
+    assert!(
+        explicit.status.success(),
+        "{}",
+        String::from_utf8_lossy(&explicit.stderr)
+    );
+    assert_eq!(explicit.stdout, b"member:\n");
+}
+
 fn cargo_alias_collision_fixture(source: &str) -> Fixture {
     let fixture = Fixture::new();
     std::fs::create_dir_all(fixture.0.join("project/.git")).unwrap();
