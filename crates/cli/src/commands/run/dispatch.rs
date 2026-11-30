@@ -1484,6 +1484,10 @@ mod tests {
                 runtime: ProviderId::Bun,
                 origin: OverrideOrigin::CliFlag,
             }),
+            download: crate::resolver::DownloadPolicy {
+                value: crate::config::Download::Allow,
+                explicit: true,
+            },
             ..ResolutionOverrides::default()
         };
 
@@ -1516,6 +1520,10 @@ mod tests {
                 pm: ProviderId::Uv,
                 origin: OverrideOrigin::CliFlag,
             }),
+            download: crate::resolver::DownloadPolicy {
+                value: crate::config::Download::Allow,
+                explicit: true,
+            },
             ..ResolutionOverrides::default()
         };
 

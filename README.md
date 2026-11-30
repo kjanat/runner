@@ -466,16 +466,17 @@ declares, without touching the network. A package that declares several
 binaries none of which is named after it, or none at all, is reported rather
 than guessed at.
 
-Failing that, it executes `<target>` through the detected toolchain where
-appropriate, such as:
+Failing that, `--download` (or `download = true` in `runner.toml`) permits
+running `<target>` through the detected toolchain where appropriate, such as:
 
 ```text
 npm exec / npx, yarn run / yarn exec, pnpm exec, bun x,
 deno x, uvx, go run
 ```
 
-For package managers without a matching exec primitive, runner falls back to
-executing `<target>` directly from `PATH`.
+Installed binaries on the project path or host `PATH` run without download
+permission. An unknown name fails by default instead of fetching a package
+with the same name.
 
 A task that resolves back to itself through a nested `runner`/`run` is
 refused with the cycle it found (`package.json:tsc -> package.json:tsc`)
@@ -598,9 +599,10 @@ extra setup.
 ```toml
 #:schema https://kjanat.github.io/runner/schemas/runner.toml.schema.json
 
-# Downloads a command needs: true, false or "ask". Unset, runner asks on an
-# interactive terminal outside CI and allows elsewhere. "ask" without a
-# terminal refuses.
+# Downloads a command needs: true, false or "ask". Unset, unknown commands
+# cannot download packages. "ask" prompts on a terminal and refuses without
+# one. An explicit `runner install` authorizes installation unless this
+# setting says otherwise.
 download = "ask"
 
 [runtime]
@@ -662,6 +664,17 @@ stdout = false
 `[tasks.<name>.output]` takes the same `progress`, `groups`, `timing`, `tool`
 and `task` settings as `[output]`.
 
+Set top-level `source = "make"` to require Make tasks throughout the project;
+a task's `source` overrides that default. `runner = "make"` remains accepted
+as a deprecated spelling of `source`, both at top level and inside a task
+table. If both spellings appear in one table, `source` wins. A required source
+never falls back to another task runner or a package download.
+
+Unknown commands require `--download`, `RUNNER_DOWNLOAD=1` or `download = true`
+before a package executor such as `npx` or `bun x` can fetch them. Explicit
+`download = "ask"` also permits a fallback after terminal confirmation. Local
+executables and installed dependency binaries continue to run without it.
+
 `scripts = false` skips install-time lifecycle scripts where the package
 manager allows it (npm, yarn, pnpm, bun, composer; deno denies them already).
 `scripts = true` forces them on where the manager can express it. bun and pnpm
@@ -681,6 +694,7 @@ set the same variable as their flag. The `run` binary's own flags read
 | `RUNNER_PM`              | `--pm`                                     |
 | `RUNNER_RUNTIME`         | `--runtime`                                |
 | `RUNNER_SOURCE`          | `--source`                                 |
+| `RUNNER_RUNNER`          | Deprecated alias for `RUNNER_SOURCE`        |
 | `RUNNER_PACKAGE`         | `--package`                                |
 | `RUNNER_DOWNLOAD`        | `--download`, `--no-download`              |
 | `RUNNER_ON_FAIL`         | `--on-fail`, `-k`, `-K`                    |
@@ -695,6 +709,8 @@ set the same variable as their flag. The `run` binary's own flags read
 Boolean variables take `1`/`0`, `true`/`false`, `yes`/`no` or `on`/`off`.
 `runner doctor` reports a variable with an invalid value and keeps going;
 other commands refuse to run.
+`RUNNER_SOURCE` takes precedence over `RUNNER_RUNNER` when both are nonempty;
+`--source` takes precedence over either variable.
 
 Unknown keys are rejected at parse time. Every field is optional; omit a
 section to keep its defaults. A committed JSON Schema lives at
@@ -760,6 +776,15 @@ mise.toml / .mise.toml
 Cargo aliases from .cargo/config.toml
 pyproject.toml [project.scripts] (run via uv / poetry / pipenv)
 ```
+
+Make discovery uses GNU make's expanded database, so targets created by
+`$(eval ...)`, variable expansion and included files are listed and runnable.
+It follows GNU make's file priority: `GNUmakefile`, `makefile`, then `Makefile`.
+The query stops before recipes or included-file regeneration can run. GNU
+make still evaluates parse-time functions such as `$(shell ...)` and
+`$(file ...)`; discovery therefore evaluates the Makefile as code. If make
+is unavailable, runner reads literal targets from the source; a failed query
+also falls back to those targets and reports a warning.
 
 It also understands monorepo/workspace context from:
 

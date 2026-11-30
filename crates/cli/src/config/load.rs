@@ -88,10 +88,20 @@ pub(crate) struct LoadedConfig {
 )]
 pub(crate) struct RunnerConfig {
     /// Whether runner may download a package to run a command: `true`,
-    /// `false`, or `"ask"` to confirm each download. Unset, runner asks on an
-    /// interactive terminal and downloads otherwise.
+    /// `false`, or `"ask"` to confirm each download. Unset, unknown commands
+    /// cannot download packages. `install` itself authorizes installation
+    /// unless a download policy is explicitly configured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub download: Option<Download>,
+    /// The task source that must supply a requested task (`make`, `just`, …).
+    /// `--source` and `RUNNER_SOURCE` override this project default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("anyOf" = task_source_labels()))]
+    pub source: Option<String>,
+    /// Deprecated spelling of `source`. `source` wins when both are set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("anyOf" = task_source_labels()), extend("deprecated" = true))]
+    pub runner: Option<String>,
     /// The runtime each language's scripts and files run on.
     #[serde(default, skip_serializing_if = "RuntimeSettings::is_empty")]
     pub runtime: RuntimeSettings,
@@ -353,6 +363,10 @@ pub(crate) struct TaskSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("anyOf" = task_source_labels()))]
     pub source: Option<String>,
+    /// Deprecated spelling of `source`. `source` wins when both are set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("anyOf" = task_source_labels()), extend("deprecated" = true))]
+    pub runner: Option<String>,
     /// The package manager that runs this task.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("anyOf" = package_manager_labels()))]
@@ -710,7 +724,7 @@ stderr = true
     fn unknown_keys_warn_at_every_depth() {
         let loaded = loaded(
             "zoot = 1\n[install]\npms = []\n[output.task]\nstdrr = true\n[tools.mise]\ninstall = \
-             true\n[tasks.build]\nrunner = \"turbo\"\n[tasks.build.output.tool]\nloud = \
+             true\n[tasks.build]\nsoruce = \"turbo\"\n[tasks.build.output.tool]\nloud = \
              true\n[env]\nANY = \"1\"\n",
         );
         assert_eq!(
@@ -719,7 +733,7 @@ stderr = true
                 "install.pms",
                 "output.task.stdrr",
                 "tasks.build.output.tool.loud",
-                "tasks.build.runner",
+                "tasks.build.soruce",
                 "tools.mise.install",
                 "zoot",
             ]
