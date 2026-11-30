@@ -762,11 +762,6 @@ Cargo aliases from .cargo/config.toml
 pyproject.toml [project.scripts] (run via uv / poetry / pipenv)
 ```
 
-Cargo aliases inherited from a parent directory or `$CARGO_HOME` stay available,
-but project tasks win name conflicts before the normal source priorities apply.
-Use `runner run cargo:<name>` to select an inherited alias explicitly. `runner why`
-shows each alias's declaring config and whether its origin is `project` or `external`.
-
 It also understands monorepo/workspace context from:
 
 ```text
@@ -811,6 +806,11 @@ Member tasks run in the member's directory through the package manager the
 root resolves to. `doctor --json` and `why --json` address every task as
 `<scope>:<source>#<task>` with `scope` being `root` or the member name, and
 that form works from any directory in the workspace.
+
+Cargo aliases inherited from a parent directory or `$CARGO_HOME` stay available,
+but project tasks win name conflicts before the normal source priorities apply.
+Use `runner run cargo:<name>` to select an inherited alias explicitly. `runner why`
+shows each alias's declaring config and whether its origin is `project` or `external`.
 
 <details>
 <summary><i>Support notes</i></summary>
