@@ -89,8 +89,8 @@ pub(crate) struct LoadedConfig {
 pub(crate) struct RunnerConfig {
     /// Whether runner may download a package to run a command: `true`,
     /// `false`, or `"ask"` to confirm each download. Unset, unknown commands
-    /// cannot download packages. `install` itself authorizes installation
-    /// unless a download policy is explicitly configured.
+    /// cannot download packages. Explicit `x` and `install` commands authorize
+    /// their downloads unless a download policy is explicitly configured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub download: Option<Download>,
     /// The task source that must supply a requested task (`make`, `just`, …).

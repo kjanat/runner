@@ -101,7 +101,7 @@ l             -- → clippy --all-targets --all-features -- -D warnings -D clipp
 --pm              -- The package manager to use (npm, yarn, pnpm, bun, deno, cargo, go, uv, poetry, pipenv, bundler, composer)
 --runtime         -- The JavaScript runtime to use (bun, deno, node)
 --source          -- The task source that must supply the task (turbo, package.json, make, just, task, deno, cargo, go, bacon, mise, pyproject.toml)
---package         -- Run <TASK> as the binary npm package <NAME> declares
+--package         -- Execute the named binary from package <NAME>
 --download        -- Download packages a command needs: true, false or ask
 --no-download     -- Refuse a command that needs a download
 --dry-run         -- Print what would run and why, without running it
@@ -130,6 +130,7 @@ Use the same shape everywhere:
 ```sh
 run <TAB>
 runner install test build deploy
+run x prettier --write .
 ```
 
 Let each repo decide what the tasks actually mean.
@@ -466,14 +467,6 @@ declares, without touching the network. A package that declares several
 binaries none of which is named after it, or none at all, is reported rather
 than guessed at.
 
-Failing that, `--download` (or `download = true` in `runner.toml`) permits
-running `<target>` through the detected toolchain where appropriate, such as:
-
-```text
-npm exec / npx, yarn run / yarn exec, pnpm exec, bun x,
-deno x, uvx, go run
-```
-
 Installed binaries on the project path or host `PATH` run without download
 permission. An unknown name fails by default instead of fetching a package
 with the same name.
@@ -504,7 +497,7 @@ refused with both names:
 ```sh
 run --runtime bun build      # bun --bun run build
 run --runtime bun ./cli.js   # bun ./cli.js, even with a #!/usr/bin/env node line
-run --runtime bun eslint .   # bun x --bun eslint .
+run x --runtime bun eslint . # bun x --bun eslint .
 ```
 
 `bun run build` starts the script under bun, but a dependency bin carrying a
@@ -536,6 +529,40 @@ Set it per project with `[runtime] javascript`, per task with
 `[tasks.<name>.runtime] javascript`, or per invocation with `RUNNER_RUNTIME`.
 Nested `runner`/`run` calls inherit the flag and the variable.
 
+### Execute a package
+
+`runner x` and `run x` are runner's equivalents of `npx` and `bunx`:
+
+```sh
+run x eslint .
+runner x prettier@3 --write .
+run x --pm pnpm @biomejs/biome check .
+run x --runtime bun prettier --write .
+run x --package typescript tsc --noEmit
+```
+
+`x` selects the package executor directly, so a project task, file or host
+command with the same name cannot intercept it. An installed package runs
+the binary its own manifest declares; otherwise the selected executor may
+fetch it. Calling `x` authorizes that fetch without an extra flag. An explicit
+`--no-download`, `RUNNER_DOWNLOAD=false` or `download = false` still refuses a
+fetch, and `download = "ask"` asks on a terminal.
+
+| Selected tool | Package execution           |
+| ------------- | --------------------------- |
+| npm or Node   | `npx <package>`             |
+| Bun           | `bun x <package>`           |
+| pnpm          | `pnpm dlx <package>`        |
+| Yarn 2+       | `yarn dlx <package>`        |
+| Deno          | `deno x <package>`          |
+| uv            | `uvx <package>`             |
+| Go            | `go run <module>@<version>` |
+
+Yarn Classic has no package-fetching executor; select another with `--pm`.
+Put runner options before the package name. Everything after it, including
+`--help`, is forwarded to the package. `run x --help` shows help for `x`.
+To run a project task literally named `x`, use `runner run x` or `run -- x`.
+
 ### Package selection
 
 A bare binary name resolves through whichever package won the shared
@@ -543,8 +570,8 @@ A bare binary name resolves through whichever package won the shared
 token names one of the binaries its manifest declares:
 
 ```sh
-run --package typescript tsc -v     # typescript's own bin/tsc, never another package's tsc
-run --package typescript tsserver   # any binary the manifest declares
+run x --package typescript tsc -v     # typescript's own bin/tsc, never another package's tsc
+run x --package typescript tsserver   # any binary the manifest declares
 ```
 
 An installed package resolves from its own `package.json`, or from `yarn bin`
@@ -558,7 +585,7 @@ another installed package already provides, since the fetched package could not
 be told apart from it. An `npm:` prefix on a task token is refused with the
 equivalent `--package` form.
 
-The `run` binary is equivalent to `runner run`, so:
+For tasks, the `run` binary is equivalent to `runner run`, so:
 
 ```sh
 run clean
@@ -601,8 +628,8 @@ extra setup.
 
 # Downloads a command needs: true, false or "ask". Unset, unknown commands
 # cannot download packages. "ask" prompts on a terminal and refuses without
-# one. An explicit `runner install` authorizes installation unless this
-# setting says otherwise.
+# one. `runner x` and `runner install` authorize their downloads unless
+# this setting says otherwise.
 download = "ask"
 
 [runtime]
@@ -670,10 +697,12 @@ as a deprecated spelling of `source`, both at top level and inside a task
 table. If both spellings appear in one table, `source` wins. A required source
 never falls back to another task runner or a package download.
 
-Unknown commands require `--download`, `RUNNER_DOWNLOAD=1` or `download = true`
-before a package executor such as `npx` or `bun x` can fetch them. Explicit
-`download = "ask"` also permits a fallback after terminal confirmation. Local
-executables and installed dependency binaries continue to run without it.
+Use `runner x <package>` or `run x <package>` to fetch and execute a package.
+Ordinary unknown task names cannot trigger a download by default. The existing
+`--download`, `RUNNER_DOWNLOAD=1` and `download = true` settings also opt task
+fallbacks into fetching; `download = "ask"` requires terminal confirmation.
+Local executables and installed dependency binaries run without download
+permission.
 
 `scripts = false` skips install-time lifecycle scripts where the package
 manager allows it (npm, yarn, pnpm, bun, composer; deno denies them already).

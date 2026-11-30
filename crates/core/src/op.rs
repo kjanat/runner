@@ -31,6 +31,13 @@ pub enum Op<'a> {
         /// Arguments forwarded to it.
         args: &'a [String],
     },
+    /// Execute a package's default binary through the provider's package runner.
+    ExecTool {
+        /// Package specifier, including any version or registry prefix.
+        name: &'a str,
+        /// Arguments forwarded to the binary.
+        args: &'a [String],
+    },
     /// Execute a binary belonging to an explicitly selected package.
     ExecPackage {
         /// Package specifier.
@@ -70,6 +77,7 @@ impl Op<'_> {
             Self::Run { .. } => "run",
             Self::RunDefault { .. } => "run-default",
             Self::Exec { .. } => "exec",
+            Self::ExecTool { .. } => "exec-tool",
             Self::ExecPackage { .. } => "exec-package",
             Self::RunFile { .. } => "run-file",
             Self::Test { .. } => "test",

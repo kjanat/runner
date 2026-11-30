@@ -466,7 +466,7 @@
   "type": "object",
   "properties": {
     "download": {
-      "description": "Whether runner may download a package to run a command: `true`,\n`false`, or `\"ask\"` to confirm each download. Unset, unknown commands\ncannot download packages. `install` itself authorizes installation\nunless a download policy is explicitly configured.",
+      "description": "Whether runner may download a package to run a command: `true`,\n`false`, or `\"ask\"` to confirm each download. Unset, unknown commands\ncannot download packages. Explicit `x` and `install` commands authorize\ntheir downloads unless a download policy is explicitly configured.",
       "anyOf": [
         {
           "$ref": "#/$defs/Download"

@@ -1,7 +1,7 @@
 //! `runner run <target>`, resolve a task name to the right tool and execute
-//! it. When no task matches, fall back to executing the target as an
-//! arbitrary command through the detected package manager (formerly `runner
-//! exec`).
+//! it. Local commands and installed dependency binaries can run without a
+//! task. Fetching a missing command requires an explicit download policy;
+//! [`package_exec`] implements the direct `runner x` / `run x` entry point.
 //!
 //! # Module layout
 //!
@@ -12,6 +12,7 @@
 //!   [`std::process::Command`]: warning emission, the resolver chain,
 //!   bun-test special case, PM-exec fallback, and per-source `run_cmd`
 //!   selection.
+//! - [`package_exec`], explicit package execution without task lookup.
 //! - [`runtime`], the `--runtime` axis: the per-runtime script / file / exec
 //!   builders, which task sources can honour a runtime, and the warnings for
 //!   the ones that cannot. Every other module in `commands::run` reads the
@@ -27,6 +28,7 @@ pub(crate) mod core;
 pub(crate) mod decision;
 mod dispatch;
 mod local_dep;
+pub(crate) mod package_exec;
 mod qualify;
 mod runtime;
 
