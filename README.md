@@ -777,15 +777,6 @@ Cargo aliases from .cargo/config.toml
 pyproject.toml [project.scripts] (run via uv / poetry / pipenv)
 ```
 
-Make discovery uses GNU make's expanded database, so targets created by
-`$(eval ...)`, variable expansion and included files are listed and runnable.
-It follows GNU make's file priority: `GNUmakefile`, `makefile`, then `Makefile`.
-The query stops before recipes or included-file regeneration can run. GNU
-make still evaluates parse-time functions such as `$(shell ...)` and
-`$(file ...)`; discovery therefore evaluates the Makefile as code. If make
-is unavailable, runner reads literal targets from the source; a failed query
-also falls back to those targets and reports a warning.
-
 It also understands monorepo/workspace context from:
 
 ```text
@@ -849,6 +840,17 @@ path.
 ---
 
 </details>
+
+### Make targets
+
+Make discovery uses GNU make's expanded database, so targets created by
+`$(eval ...)`, variable expansion and included files are listed and runnable.
+It follows GNU make's file priority: `GNUmakefile`, `makefile`, then `Makefile`.
+The query stops before recipes or included-file regeneration can run. GNU
+make still evaluates parse-time functions such as `$(shell ...)` and
+`$(file ...)`; discovery therefore evaluates the Makefile as code. If make
+is unavailable, runner reads literal targets from the source; a failed query
+also falls back to those targets and reports a warning.
 
 ## Features
 
