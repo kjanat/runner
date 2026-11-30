@@ -398,6 +398,10 @@
             "type": "string"
           }
         },
+        "outputs_auto": {
+          "description": "The source tracks completion with an automatic output stamp.",
+          "type": "boolean"
+        },
         "provider": {
           "$ref": "#/$defs/ProviderLabel",
           "description": "Tool family that would execute the task (e.g. `cargo`, `just`, `node`)."

@@ -1073,6 +1073,261 @@ fn named_task(source: ProviderId, name: &str) -> runner_core::Task {
 }
 
 #[test]
+fn bun_native_commands_are_local_and_keep_passthrough_arguments() {
+    let fixture = Fixture::new();
+    let project = Project {
+        present: vec![fixture.present(ProviderId::Bun)],
+        ..Project::default()
+    };
+    let policy = Policy {
+        download: Download::Refuse,
+        ..Policy::default()
+    };
+    for (command, args) in [
+        ("check", vec!["src/a b.ts".to_owned()]),
+        ("fmt", vec!["--check".to_owned(), "src/a b.ts".to_owned()]),
+        (
+            "lint",
+            vec!["--max-warnings=0".to_owned(), "src/a b.ts".to_owned()],
+        ),
+    ] {
+        let (rung, Dispatch::Plan(plan)) =
+            runner_core::dispatch(&cascade(&fixture, &project, &policy), command, &args).unwrap()
+        else {
+            panic!("expected native {command} plan")
+        };
+        let mut expected = vec![
+            "bun".to_owned(),
+            command.to_owned(),
+            "--no-script".to_owned(),
+        ];
+        expected.extend(args);
+        assert_eq!(rung.name, "command");
+        assert_eq!(plan.provider, Some(ProviderId::Bun));
+        assert_eq!(words(&plan), expected);
+        assert_eq!(plan.reach, runner_core::Reach::Local);
+        assert_eq!(plan.cwd, fixture.0.cwd);
+    }
+}
+
+#[test]
+fn project_tasks_win_over_bun_native_commands() {
+    let fixture = Fixture::new();
+    let policy = Policy {
+        download: Download::Refuse,
+        ..Policy::default()
+    };
+    for source in [ProviderId::PackageJson, ProviderId::Just, ProviderId::Make] {
+        let project = Project {
+            present: vec![fixture.present(ProviderId::Bun), fixture.present(source)],
+            tasks: ["check", "fmt", "lint"]
+                .map(|name| named_task(source, name))
+                .to_vec(),
+            ..Project::default()
+        };
+        for command in ["check", "fmt", "lint"] {
+            let (rung, Dispatch::Plan(plan)) =
+                runner_core::dispatch(&cascade(&fixture, &project, &policy), command, &[]).unwrap()
+            else {
+                panic!("expected {source:?} task")
+            };
+            assert_eq!(rung.name, "task");
+            assert_eq!(
+                plan.provider,
+                Some(if source == ProviderId::PackageJson {
+                    ProviderId::Bun
+                } else {
+                    source
+                })
+            );
+            assert!(!plan.argv.iter().any(|word| word == "--no-script"));
+        }
+    }
+}
+
+#[test]
+fn installed_dependencies_win_over_bun_native_commands() {
+    let fixture = Fixture::new();
+    let project = Project {
+        present: vec![
+            fixture.present(ProviderId::Bun),
+            fixture.present(ProviderId::Yarn),
+        ],
+        ..Project::default()
+    };
+    let policy = Policy {
+        download: Download::Refuse,
+        ..Policy::default()
+    };
+    let dep = |name: &str| -> Result<Option<runner_core::DepBin>, Refusal> {
+        Ok((name == "fmt").then(|| runner_core::DepBin::Exec {
+            provider: ProviderId::Yarn,
+            bin: "project-formatter".to_owned(),
+        }))
+    };
+    let mut cascade = cascade(&fixture, &project, &policy);
+    cascade.dep = Some(&dep);
+    let (rung, Dispatch::Plan(plan)) =
+        runner_core::dispatch(&cascade, "fmt", &["a b.ts".into()]).unwrap()
+    else {
+        panic!("expected installed dependency")
+    };
+    assert_eq!(rung.name, "dep");
+    assert_eq!(words(&plan), ["yarn", "run", "project-formatter", "a b.ts"]);
+}
+
+#[test]
+fn native_commands_follow_the_selected_runtime_or_package_manager() {
+    use runner_core::{Choice, Ecosystem, Layer};
+
+    let fixture = Fixture::new();
+    let mut npm = fixture.present(ProviderId::Npm);
+    npm.because[0].weight = Weight::Declared;
+    let mut bun = fixture.present(ProviderId::Bun);
+    bun.because[0].weight = Weight::Locked;
+    let project = Project {
+        present: vec![
+            bun,
+            npm,
+            fixture.present(ProviderId::Node),
+            fixture.present(ProviderId::Deno),
+        ],
+        ..Project::default()
+    };
+    let chosen = |id| Choice {
+        id,
+        from: Layer::Cli,
+    };
+    let mut npm_policy = Policy::default();
+    npm_policy
+        .pm
+        .0
+        .insert(Ecosystem::Node, chosen(ProviderId::Npm));
+    let mut bun_policy = Policy::default();
+    bun_policy
+        .pm
+        .0
+        .insert(Ecosystem::Node, chosen(ProviderId::Bun));
+    let node_policy = Policy {
+        runtime: Some(chosen(ProviderId::Node)),
+        ..Policy::default()
+    };
+    let deno_policy = Policy {
+        runtime: Some(chosen(ProviderId::Deno)),
+        ..Policy::default()
+    };
+    let mut deno_pm_policy = Policy::default();
+    deno_pm_policy
+        .pm
+        .0
+        .insert(Ecosystem::Deno, chosen(ProviderId::Deno));
+    let bun_runtime_policy = Policy {
+        runtime: Some(chosen(ProviderId::Bun)),
+        ..npm_policy.clone()
+    };
+
+    for policy in [
+        Policy::default(),
+        npm_policy,
+        node_policy,
+        deno_policy,
+        deno_pm_policy,
+    ] {
+        for command in ["check", "fmt", "lint"] {
+            let outcome = runner_core::plan(
+                &fixture.0,
+                &project,
+                &policy,
+                &Op::Command {
+                    name: command,
+                    args: &[],
+                },
+                &REGISTRY,
+            );
+            assert!(
+                matches!(
+                    outcome,
+                    Err(Refusal::NoCapability { .. } | Refusal::NoProvider { .. })
+                ),
+                "an unselected Bun must not take {command}: {outcome:?}"
+            );
+        }
+    }
+    for policy in [bun_policy, bun_runtime_policy] {
+        let made = runner_core::plan(
+            &fixture.0,
+            &project,
+            &policy,
+            &Op::Command {
+                name: "fmt",
+                args: &[],
+            },
+            &REGISTRY,
+        )
+        .unwrap();
+        assert_eq!(words(&made), ["bun", "fmt", "--no-script"]);
+    }
+}
+
+#[test]
+fn a_source_choice_disables_bun_native_commands() {
+    let fixture = Fixture::new();
+    let project = Project {
+        present: vec![
+            fixture.present(ProviderId::Bun),
+            fixture.present(ProviderId::Just),
+        ],
+        ..Project::default()
+    };
+    let policy = Policy {
+        source: Some(runner_core::Choice {
+            id: ProviderId::Just,
+            from: runner_core::Layer::Cli,
+        }),
+        download: Download::Refuse,
+        ..Policy::default()
+    };
+    for command in ["check", "fmt", "lint"] {
+        let outcome = runner_core::dispatch(&cascade(&fixture, &project, &policy), command, &[]);
+        assert!(
+            matches!(&outcome, Err(Refusal::NoSourceTask { source: ProviderId::Just, name }) if name == command),
+            "the source choice must hold for {command}: {outcome:?}"
+        );
+    }
+}
+
+#[test]
+fn native_commands_use_the_invocation_members_dispatcher() {
+    let mut fixture = Fixture::new();
+    let dir = fixture.0.root.join("app");
+    std::fs::create_dir_all(&dir).unwrap();
+    let scope = Scope::Member {
+        name: "app".into(),
+        dir: dir.clone(),
+    };
+    fixture.0.members = vec![scope.clone()];
+    fixture.0.cwd = dir.clone();
+    let mut bun = fixture.present(ProviderId::Bun);
+    bun.scope = scope.clone();
+    let project = Project {
+        present: vec![fixture.present(ProviderId::Npm), bun],
+        ..Project::default()
+    };
+    let policy = Policy {
+        download: Download::Refuse,
+        ..Policy::default()
+    };
+    let (_, Dispatch::Plan(made)) =
+        runner_core::dispatch(&cascade(&fixture, &project, &policy), "fmt", &[]).unwrap()
+    else {
+        panic!("expected member's native command")
+    };
+    assert_eq!(words(&made), ["bun", "fmt", "--no-script"]);
+    assert_eq!(made.cwd, dir);
+    assert_eq!(made.scope, scope);
+}
+
+#[test]
 fn a_single_quiet_flag_clamps_stronger_requests_to_quiet() {
     let fixture = Fixture::new();
     let task = named_task(ProviderId::PackageJson, "build");
