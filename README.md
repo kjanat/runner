@@ -615,7 +615,7 @@ frozen  = false  # install exactly what the lockfile pins
 scripts = false  # dependencies' lifecycle scripts; unset keeps each manager's default
 
 [output]
-warnings = true
+warnings = true  # detection warnings and unresolved task-name conflicts
 errors   = true  # runner's error text; a failed command still fails
 summary  = true  # the roll-up after a chain
 progress = true  # the `→ source task` line

@@ -982,6 +982,68 @@ fn qualified_parallel_task_uses_resolved_stream_policy() {
 }
 
 #[test]
+fn name_conflict_notices_obey_warning_settings_and_task_source_pins() {
+    let proj = TempProject::new("name-conflict-notices")
+        .file(
+            "package.json",
+            r#"{"scripts":{"fmt":"true","test":"true"}}"#,
+        )
+        .file("package-lock.json", "{}")
+        .file("Makefile", "fmt:\n\t@true\ntest:\n\t@true\n");
+    for (config, count) in [
+        ("", 2),
+        ("[output]\nwarnings = false\n", 0),
+        ("[tasks.test]\nsource = \"make\"\n", 1),
+        (
+            "[tasks]\ntest.source = \"make\"\nfmt.source = \"make\"\n",
+            0,
+        ),
+        (
+            "[output]\nwarnings = false\n[tasks.test]\nsource = \"make\"\n",
+            0,
+        ),
+    ] {
+        std::fs::write(proj.path().join("runner.toml"), config).unwrap();
+        for args in [&[][..], &["list"][..]] {
+            let output = runner_in(proj.path(), &[], args);
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{config} {args:?}: {stderr}");
+            assert!(
+                stdout.contains("package.json") && stdout.contains("make"),
+                "{stdout}"
+            );
+            if count == 0 {
+                assert!(
+                    !stdout.contains("name conflict"),
+                    "{config} {args:?}: {stdout}"
+                );
+            } else {
+                assert!(
+                    stdout.contains(&format!("{count} name conflict")),
+                    "{config} {args:?}: {stdout}"
+                );
+                if count == 1 {
+                    assert!(stdout.contains("fmt: runs"), "{stdout}");
+                    assert!(!stdout.contains("test: runs"), "{stdout}");
+                }
+            }
+        }
+    }
+    std::fs::write(proj.path().join("runner.toml"), "").unwrap();
+    for args in [["--no-warnings", "list"], ["-qq", "list"]] {
+        let output = runner_in(proj.path(), &[], &args);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success());
+        assert!(!stdout.contains("name conflict"), "{args:?}: {stdout}");
+        assert!(
+            stdout.contains("package.json") && stdout.contains("make"),
+            "{stdout}"
+        );
+    }
+}
+
+#[test]
 fn summary_can_be_the_only_runner_output() {
     if !tool_available("make") {
         eprintln!("skipping: `make` not found on PATH");
