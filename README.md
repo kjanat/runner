@@ -694,7 +694,7 @@ set the same variable as their flag. The `run` binary's own flags read
 | `RUNNER_PM`              | `--pm`                                     |
 | `RUNNER_RUNTIME`         | `--runtime`                                |
 | `RUNNER_SOURCE`          | `--source`                                 |
-| `RUNNER_RUNNER`          | Deprecated alias for `RUNNER_SOURCE`        |
+| `RUNNER_RUNNER`          | Deprecated alias for `RUNNER_SOURCE`       |
 | `RUNNER_PACKAGE`         | `--package`                                |
 | `RUNNER_DOWNLOAD`        | `--download`, `--no-download`              |
 | `RUNNER_ON_FAIL`         | `--on-fail`, `-k`, `-K`                    |
