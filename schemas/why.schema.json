@@ -237,6 +237,7 @@
       "required": [
         "dispatch_order",
         "dispatcher",
+        "origin",
         "priority",
         "tier"
       ],
@@ -260,6 +261,14 @@
             "runtime",
             "package-manager",
             null
+          ]
+        },
+        "origin": {
+          "description": "Whether the task is defined in the project or inherited from external configuration. Project tasks rank first, before source priority.",
+          "type": "string",
+          "enum": [
+            "project",
+            "external"
           ]
         },
         "priority": {

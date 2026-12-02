@@ -248,8 +248,9 @@ impl ResolutionOverrides {
     }
 
     /// The `[tasks]` settings for `key`, merged from the less specific
-    /// spellings of the same task, least specific first: bare name,
-    /// `source:name`, `member:name`, `scope:source#name`, then `key` itself.
+    /// spellings in the same scope, least specific first. Root tasks use
+    /// `name`, `source:name` and their FQN; member tasks use `member:name`
+    /// and their FQN. The exact key comes last.
     pub(crate) fn task(&self, key: &str) -> TaskChoice {
         spellings(key)
             .iter()
@@ -295,14 +296,16 @@ impl ResolutionOverrides {
     }
 }
 
-/// The `[tasks]` spellings of `key`, least specific first: bare name,
-/// `source:name`, `member:name`, `scope:source#name`, then `key` itself.
+/// The `[tasks]` spellings of `key` within its own scope, least specific first.
 fn spellings(key: &str) -> Vec<String> {
     let identity = TaskIdentity::parse(key);
     [
-        identity.as_ref().map(|id| id.name.to_owned()),
         identity
             .as_ref()
+            .and_then(|id| (id.scope == "root").then(|| id.name.to_owned())),
+        identity
+            .as_ref()
+            .filter(|id| id.scope == "root")
             .map(|id| format!("{}:{}", id.source.label(), id.name)),
         identity
             .as_ref()
