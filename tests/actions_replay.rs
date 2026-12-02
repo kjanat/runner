@@ -352,8 +352,9 @@ fn a_group_starts_on_a_new_line_after_unterminated_live_stderr() {
     project.script("fail.sh", "printf 'partial' >&2; exit 1");
     let output = project.command(&["./fail.sh"]).output().unwrap();
     let err = String::from_utf8(output.stderr).unwrap();
+    assert!(err.contains("partial\n· ./fail.sh finished in"), "{err}");
     let (_, replay) = err
-        .split_once("partial\n::group::./fail.sh — exit 1\n")
+        .split_once("\n::group::./fail.sh — exit 1\n")
         .expect(&err);
     let (body, tail) = suspended_body(replay);
     assert_eq!(body, "partial\n");

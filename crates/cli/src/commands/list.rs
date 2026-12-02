@@ -76,7 +76,8 @@ pub(crate) fn list(
 /// task, one the bare-name lookup silently will *not* run (e.g. `cargo
 /// run` losing to `just run`), doesn't go unnoticed. Resolution uses the
 /// same precedence as `runner run`, so the named winner is what actually
-/// executes. No output when there are no conflicts.
+/// executes. Task-specific source pins are settled choices, so they are
+/// omitted. The notice follows the warnings output setting.
 pub(super) fn print_conflicts(ctx: &ProjectContext, overrides: &ResolutionOverrides) {
     if let Some(report) = format_conflicts(ctx, overrides, std::io::stdout().is_terminal()) {
         print!("{report}");
@@ -92,6 +93,10 @@ fn format_conflicts(
     stdout_is_terminal: bool,
 ) -> Option<String> {
     use std::collections::BTreeMap;
+
+    if !overrides.shows_warnings() {
+        return None;
+    }
 
     // Grouped per bare-name scope: the tasks a bare name reaches from here
     // (the root's and the current member's) share one group, every other
@@ -118,6 +123,13 @@ fn format_conflicts(
                 return None;
             }
             let winner = observed.as_ref()?.winner(ctx, &group)?;
+            if overrides
+                .task(&crate::commands::run::task_output_key(winner))
+                .source
+                .is_some()
+            {
+                return None;
+            }
             let mut shadowed: Vec<&'static str> = group
                 .iter()
                 .filter(|t| t.source != winner.source)

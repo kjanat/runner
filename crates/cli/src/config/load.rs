@@ -286,7 +286,7 @@ pub(crate) struct TaskOutput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("default" = true))]
     pub groups: Option<bool>,
-    /// Print how long a task in a chain took.
+    /// Print how long each task took, including single-task runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("default" = true))]
     pub timing: Option<bool>,

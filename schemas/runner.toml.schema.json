@@ -160,7 +160,7 @@
           ]
         },
         "timing": {
-          "description": "Print how long a task in a chain took.",
+          "description": "Print how long each task took, including single-task runs.",
           "default": true,
           "type": [
             "boolean",
@@ -409,7 +409,7 @@
           ]
         },
         "timing": {
-          "description": "Print how long a task in a chain took.",
+          "description": "Print how long each task took, including single-task runs.",
           "default": true,
           "type": [
             "boolean",

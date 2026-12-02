@@ -54,12 +54,20 @@ impl Observed {
             return Vec::new();
         };
         let token = ctx.spelling(first);
-        let policy = super::core::policy(&self.overrides, Some(&token));
-        super::core::ranked_in(ctx, &self.tree, &self.project, &policy, &token)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|(task, _)| group.iter().any(|member| std::ptr::eq(*member, *task)))
-            .collect()
+        let Ok(prepared) = super::core::prepare(ctx, &self.overrides, &token) else {
+            return Vec::new();
+        };
+        super::core::ranked_in(
+            ctx,
+            &prepared.tree,
+            &prepared.project,
+            &prepared.policy,
+            &token,
+        )
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(task, _)| group.iter().any(|member| std::ptr::eq(*member, *task)))
+        .collect()
     }
 
     /// The task of `group` that `runner run` selects under this invocation's
@@ -70,9 +78,8 @@ impl Observed {
         group: &[&'a crate::types::Task],
     ) -> Option<&'a crate::types::Task> {
         let token = ctx.spelling(group.first()?);
-        let policy = super::core::policy(&self.overrides, Some(&token));
-        let selected =
-            super::core::selected_in(ctx, &self.tree, &self.project, &policy, &token).ok()??;
+        let prepared = super::core::prepare(ctx, &self.overrides, &token).ok()?;
+        let selected = prepared.selected(ctx, &token).ok()??;
         group
             .iter()
             .copied()

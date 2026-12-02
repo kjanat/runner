@@ -817,7 +817,7 @@ fn report_in(project: &TempProject, args: &[&str]) -> String {
 
 #[cfg(unix)]
 #[test]
-fn every_report_names_the_source_a_task_table_selects() {
+fn reports_apply_task_source_pins_without_a_conflict_notice() {
     let project = fake_tool_project(
         "task-source-reports",
         "[tasks.build]\nsource = \"just\"\n",
@@ -825,10 +825,7 @@ fn every_report_names_the_source_a_task_table_selects() {
     )
     .file("justfile", "build:\n\techo just-build\n");
     let list = report_in(&project, &["list"]);
-    assert!(
-        list.contains("build: runs just, shadows package.json"),
-        "{list}"
-    );
+    assert!(!list.contains("name conflict"), "{list}");
     let doctor: serde_json::Value =
         serde_json::from_str(&report_in(&project, &["doctor", "--json"])).expect("doctor json");
     assert_eq!(
