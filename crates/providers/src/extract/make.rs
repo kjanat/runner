@@ -1,13 +1,16 @@
 //! GNU Make, build automation via `Makefile`.
 
+use std::collections::{HashMap, HashSet};
+use std::io::Write as _;
 use std::path::Path;
+use std::process::Stdio;
 
 use anyhow::Context as _;
 
 use super::files;
 
 /// Configuration filenames in lookup order.
-pub const FILENAMES: &[&str] = &["Makefile", "GNUmakefile", "makefile"];
+pub const FILENAMES: &[&str] = &["GNUmakefile", "makefile", "Makefile"];
 const SPECIAL_TARGETS: &[&str] = &[
     ".PHONY",
     ".SUFFIXES",
@@ -33,7 +36,132 @@ pub fn detect(dir: &Path) -> bool {
     FILENAMES.iter().any(|n| dir.join(n).exists())
 }
 
-/// Parse Makefile targets, capturing `## Doc comment` descriptions.
+/// Expanded Make targets and any diagnostic from falling back to source text.
+struct MakeTasks {
+    tasks: Vec<(String, Option<String>)>,
+    degraded: Option<String>,
+}
+
+/// Ask GNU make for its expanded target database, preserving source comments.
+///
+/// The final makefile deliberately stops parsing, before make can remake an
+/// included makefile or run any goal (including recursive `+` recipes). Make
+/// still evaluates parse-time functions such as `$(shell ...)` and `$(file ...)`.
+fn extract_tasks(dir: &Path) -> anyhow::Result<MakeTasks> {
+    let Some(path) = files::find_first(dir, FILENAMES) else {
+        return Ok(MakeTasks {
+            tasks: vec![],
+            degraded: None,
+        });
+    };
+    let content = std::fs::read_to_string(&path)
+        .with_context(|| format!("failed to read {}", path.display()))?;
+    let source = extract_tasks_from_source(&content);
+    let program = runner_core::probe_with("make", &[]);
+    Ok(expanded_tasks(dir, &path, source, program.as_deref()))
+}
+
+fn expanded_tasks(
+    dir: &Path,
+    path: &Path,
+    source: Vec<(String, Option<String>)>,
+    program: Option<&Path>,
+) -> MakeTasks {
+    let Some(program) = program else {
+        return MakeTasks {
+            tasks: source,
+            degraded: None,
+        };
+    };
+    match query_database(dir, path, program) {
+        Ok(mut names) => {
+            let mut tasks: Vec<_> = source
+                .into_iter()
+                .filter(|(name, _)| names.remove(name))
+                .collect();
+            let mut generated: Vec<_> = names.into_iter().collect();
+            generated.sort_unstable();
+            tasks.extend(generated.into_iter().map(|name| (name, None)));
+            MakeTasks {
+                tasks,
+                degraded: None,
+            }
+        }
+        Err(error) => MakeTasks {
+            tasks: source,
+            degraded: Some(format!(
+                "make target discovery fell back to source text: {error:#}"
+            )),
+        },
+    }
+}
+
+fn query_database(dir: &Path, path: &Path, program: &Path) -> anyhow::Result<HashSet<String>> {
+    // An intentional parse error is essential: -q/-n alone still allow make
+    // to regenerate missing includes and execute recursive recipes. GNU make
+    // prints the database on this exit path, after all the user's input was
+    // expanded but before the remake phase. A real parse error never reaches
+    // this marker, so an incomplete database is not accepted as authoritative.
+    let marker = format!("__runner_make_database_complete_{}__", std::process::id());
+    let mut child = std::process::Command::new(program)
+        .args(["--print-data-base", "--question", "--no-print-directory"])
+        .arg("--file")
+        .arg(path)
+        .args(["--file", "-"])
+        .env("LC_ALL", "C")
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("could not start make's database query")?;
+    if let Some(mut input) = child.stdin.take() {
+        // A parser failure can close stdin early; wait and report its actual
+        // diagnostic below rather than losing the child or the useful error.
+        let _ = writeln!(input, "$(error {marker})");
+    }
+    let output = child
+        .wait_with_output()
+        .context("make's database query failed")?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    anyhow::ensure!(
+        output.status.code() == Some(2) && stderr.contains(&format!("*** {marker}.  Stop.")),
+        "make did not finish reading its input ({}): {}",
+        output.status,
+        stderr.trim()
+    );
+    let stdout = std::str::from_utf8(&output.stdout).context("make's database is not UTF-8")?;
+    parse_database(stdout)
+}
+
+fn parse_database(output: &str) -> anyhow::Result<HashSet<String>> {
+    let (_, files) = output
+        .split_once("\n# Files\n")
+        .context("make did not print its target database")?;
+    let (files, _) = files
+        .split_once("\n# files hash-table stats:")
+        .context("make's target database was incomplete")?;
+    let mut names = HashSet::new();
+    let mut not_target = false;
+    for line in files.lines() {
+        if line == "# Not a target:" {
+            not_target = true;
+        } else if line.is_empty() {
+            not_target = false;
+        } else if !line.starts_with(['#', '\t', ' ']) {
+            if !not_target && let Some(colon) = rule_colon(line) {
+                let name = line[..colon].trim();
+                if visible_target(name) {
+                    names.insert(name.to_owned());
+                }
+            }
+            not_target = false;
+        }
+    }
+    Ok(names)
+}
+
+/// Parse literal Makefile targets, capturing `## Doc comment` descriptions.
 ///
 /// Extracts lines matching `target:` while skipping recipe lines (tab-
 /// indented), special targets (`.PHONY` etc.), variable assignments (`:=`,
@@ -44,17 +172,24 @@ pub fn detect(dir: &Path) -> bool {
 /// are present. A target header appearing twice (legal in make) yields
 /// one row; a later duplicate can still contribute the description if
 /// the first occurrence had none.
-pub(crate) fn extract_tasks(dir: &Path) -> anyhow::Result<Vec<(String, Option<String>)>> {
-    let Some(path) = files::find_first(dir, FILENAMES) else {
-        return Ok(vec![]);
-    };
-    let content = std::fs::read_to_string(&path)
-        .with_context(|| format!("failed to read {}", path.display()))?;
+fn extract_tasks_from_source(content: &str) -> Vec<(String, Option<String>)> {
     let mut targets: Vec<(String, Option<String>)> = Vec::new();
-    let mut index_by_name: std::collections::HashMap<String, usize> =
-        std::collections::HashMap::new();
+    let mut index_by_name: HashMap<String, usize> = HashMap::new();
     let mut last_doc: Option<String> = None;
+    let mut defines = 0_usize;
     for line in content.lines() {
+        let word = line.split_whitespace().next().unwrap_or_default();
+        if word == "define" {
+            defines += 1;
+        } else if word == "endef" {
+            defines = defines.saturating_sub(1);
+            last_doc = None;
+            continue;
+        }
+        if defines > 0 || matches!(word, "include" | "-include" | "sinclude") {
+            last_doc = None;
+            continue;
+        }
         if let Some(comment) = line.strip_prefix("##") {
             last_doc = Some(comment.trim().to_string());
             continue;
@@ -63,7 +198,7 @@ pub(crate) fn extract_tasks(dir: &Path) -> anyhow::Result<Vec<(String, Option<St
             last_doc = None;
             continue;
         }
-        let Some(colon) = line.find(':') else {
+        let Some(colon) = rule_colon(line) else {
             last_doc = None;
             continue;
         };
@@ -79,7 +214,7 @@ pub(crate) fn extract_tasks(dir: &Path) -> anyhow::Result<Vec<(String, Option<St
         }
         let names: Vec<&str> = target
             .split_whitespace()
-            .filter(|name| !name.is_empty() && !name.contains('$') && !name.contains('%'))
+            .filter(|name| visible_target(name))
             .collect();
         if !names.is_empty() {
             let inline_doc = after
@@ -100,7 +235,39 @@ pub(crate) fn extract_tasks(dir: &Path) -> anyhow::Result<Vec<(String, Option<St
         }
         last_doc = None;
     }
-    Ok(targets)
+    targets
+}
+
+fn visible_target(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains(['$', '%'])
+        && !SPECIAL_TARGETS.contains(&name)
+        && !is_suffix_rule(name)
+}
+
+/// The first rule separator outside a variable reference or comment.
+fn rule_colon(line: &str) -> Option<usize> {
+    let mut closing = Vec::new();
+    let mut chars = line.char_indices().peekable();
+    while let Some((index, character)) = chars.next() {
+        if character == '\\' {
+            chars.next();
+        } else if character == '$' {
+            if let Some(&(_, opener @ ('(' | '{'))) = chars.peek() {
+                closing.push(if opener == '(' { ')' } else { '}' });
+                chars.next();
+            }
+        } else if closing.last() == Some(&character) {
+            closing.pop();
+        } else if closing.is_empty() {
+            match character {
+                ':' => return Some(index),
+                '#' | '=' => return None,
+                _ => {}
+            }
+        }
+    }
+    None
 }
 
 fn is_suffix_rule(target: &str) -> bool {
@@ -145,11 +312,18 @@ pub fn tasks(
     let root = runner_core::plan::scope_dir(tree, &present.scope);
     let extracted = extract_tasks(&root)
         .map_err(|e| runner_core::Warning::about(present.provider, format!("{e:#}")))?;
-    Ok(extracted
+    let mut result: runner_core::Extracted = extracted
+        .tasks
         .into_iter()
         .map(|(name, description)| super::task(present, name, description))
         .collect::<Vec<_>>()
-        .into())
+        .into();
+    if let Some(message) = extracted.degraded {
+        result
+            .warnings
+            .push(runner_core::Warning::about(present.provider, message));
+    }
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -157,6 +331,157 @@ mod tests {
     use super::*;
     use crate::extract::test_support::TempDir;
     use std::fs;
+
+    fn gnu_make() -> Option<std::path::PathBuf> {
+        let path = runner_core::probe_with("make", &[])?;
+        let version = std::process::Command::new(&path)
+            .arg("--version")
+            .output()
+            .ok()?;
+        String::from_utf8_lossy(&version.stdout)
+            .starts_with("GNU Make")
+            .then_some(path)
+    }
+
+    #[test]
+    fn source_parser_ignores_include_directives_assignments_and_define_bodies() {
+        let source = "SRCS := a.c b.c\nOBJS := $(SRCS:.c=.o)\ninclude $(OBJS:.o=.d)\n-include \
+                      ${OBJS:.o=.d}\nsinclude $(call deps,$(OBJS:.o=.d))\n$(OBJS:.o=.d)\ndefine \
+                      target\nhello-$1:\n\t@echo hello\nendef\n$(eval $(call \
+                      target,world))\nplain: ## A literal target\n\t@echo plain\n";
+        assert_eq!(
+            extract_tasks_from_source(source),
+            [("plain".into(), Some("A literal target".into()))]
+        );
+        assert_eq!(rule_colon("$(NAMES:old=new): deps"), Some(16));
+        assert_eq!(rule_colon("${NAMES:old=new}: deps"), Some(16));
+    }
+
+    #[test]
+    fn database_excludes_prerequisite_only_and_pattern_records() {
+        let db = "# GNU Make\n# Files\n\n# Not a target:\ndep.c:\n# metadata\n\n.PHONY: build\n# \
+                  metadata\n\nbuild: dep.c\n# metadata\n\n%.o: %.c\n# metadata\n\n# files \
+                  hash-table stats:\n";
+        let names = parse_database(db).unwrap();
+        assert_eq!(names, HashSet::from(["build".to_owned()]));
+    }
+
+    #[test]
+    fn expanded_database_finds_eval_targets_and_includes_with_source_descriptions() {
+        let Some(make) = gnu_make() else {
+            return;
+        };
+        let dir = TempDir::new("make-expanded");
+        let path = dir.path().join("Makefile");
+        fs::write(
+            &path,
+            "define target\n.PHONY: hello-$1\nhello-$1:\n\t@echo hello $1\nendef\n$(eval $(call \
+             target,world))\ninclude included.mk\nifeq (yes,no)\ninactive:\nendif\nplain: ## \
+             Plain task\n\t@echo plain\nbuiltin-$(if $(filter undefined,$(origin CC)),no,yes):\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("included.mk"),
+            "included:\n\t@echo included\n",
+        )
+        .unwrap();
+        let source = extract_tasks_from_source(&fs::read_to_string(&path).unwrap());
+        let tasks = expanded_tasks(dir.path(), &path, source, Some(&make));
+        assert!(tasks.degraded.is_none(), "{:?}", tasks.degraded);
+        assert_eq!(
+            tasks.tasks,
+            [
+                ("plain".into(), Some("Plain task".into())),
+                ("builtin-yes".into(), None),
+                ("hello-world".into(), None),
+                ("included".into(), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn database_query_never_runs_recipes_or_remakes_present_and_missing_includes() {
+        let Some(make) = gnu_make() else {
+            return;
+        };
+        let dir = TempDir::new("make-query-no-recipes");
+        let path = dir.path().join("Makefile");
+        fs::write(
+            dir.path().join("included.mk"),
+            "included:\n\t+touch included-recipe\n",
+        )
+        .unwrap();
+        fs::write(
+            &path,
+            "default:\n\t+touch default-recipe\n\t$(MAKE) recursive\nrecursive:\n\ttouch \
+             recursive-recipe\ninclude included.mk\n-include missing.mk\ninclude \
+             required.mk\nincluded.mk: FORCE\n\t+touch present-remake\nmissing.mk:\n\t+touch \
+             missing-remake\n\t$(MAKE) recursive\nrequired.mk:\n\t+touch \
+             required-remake\nFORCE:\n\t+touch force-recipe\n",
+        )
+        .unwrap();
+        let tasks = query_database(dir.path(), &path, &make)
+            .expect("database query reaches its stop marker");
+        assert!(
+            tasks.contains("included") && tasks.contains("default"),
+            "{tasks:?}"
+        );
+        let mut files: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        files.sort();
+        assert_eq!(
+            files,
+            [
+                std::ffi::OsString::from("Makefile"),
+                std::ffi::OsString::from("included.mk")
+            ]
+        );
+    }
+
+    #[test]
+    fn missing_make_uses_the_literal_target_fallback() {
+        let dir = TempDir::new("make-unavailable");
+        let source = extract_tasks_from_source("-include $(DEPS:.o=.d)\nplain: ## plain task\n");
+        let tasks = expanded_tasks(dir.path(), &dir.path().join("Makefile"), source, None);
+        assert_eq!(tasks.tasks, [("plain".into(), Some("plain task".into()))]);
+        assert!(tasks.degraded.is_none());
+    }
+
+    #[test]
+    fn real_parse_errors_warn_and_keep_the_literal_target_fallback() {
+        let Some(make) = gnu_make() else {
+            return;
+        };
+        let dir = TempDir::new("make-query-error");
+        let path = dir.path().join("Makefile");
+        let content = "plain:\n\t@echo plain\n$(error broken input)\n";
+        fs::write(&path, content).unwrap();
+        let tasks = expanded_tasks(
+            dir.path(),
+            &path,
+            extract_tasks_from_source(content),
+            Some(&make),
+        );
+        assert_eq!(tasks.tasks, [("plain".into(), None)]);
+        let warning = tasks.degraded.expect("degraded discovery is visible");
+        assert!(warning.contains("broken input"), "{warning}");
+    }
+
+    #[test]
+    fn makefile_selection_matches_gnu_make_precedence() {
+        let dir = TempDir::new("make-filenames");
+        for (name, task) in [
+            ("Makefile", "upper"),
+            ("makefile", "lower"),
+            ("GNUmakefile", "gnu"),
+        ] {
+            fs::write(dir.path().join(name), format!("{task}:\n")).unwrap();
+        }
+        let tasks = extract_tasks(dir.path()).unwrap();
+        assert_eq!(tasks.tasks, [("gnu".into(), None)]);
+    }
     #[test]
     fn extract_tasks_keeps_double_colon_rules() {
         let dir = TempDir::new("make-double-colon");
@@ -166,7 +491,8 @@ mod tests {
         )
         .expect("Makefile should be written");
 
-        let tasks = extract_tasks(dir.path()).expect("Makefile targets should parse");
+        let tasks =
+            extract_tasks_from_source(&fs::read_to_string(dir.path().join("Makefile")).unwrap());
         let names: Vec<&str> = tasks.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["build"]);
     }
@@ -180,7 +506,8 @@ mod tests {
         )
         .expect("Makefile should be written");
 
-        let tasks = extract_tasks(dir.path()).expect("Makefile targets should parse");
+        let tasks =
+            extract_tasks_from_source(&fs::read_to_string(dir.path().join("Makefile")).unwrap());
         let names: Vec<&str> = tasks.iter().map(|(n, _)| n.as_str()).collect();
         let docs: Vec<Option<&str>> = tasks.iter().map(|(_, d)| d.as_deref()).collect();
 
@@ -197,7 +524,8 @@ mod tests {
         )
         .expect("Makefile should be written");
 
-        let tasks = extract_tasks(dir.path()).expect("Makefile targets should parse");
+        let tasks =
+            extract_tasks_from_source(&fs::read_to_string(dir.path().join("Makefile")).unwrap());
         let names: Vec<&str> = tasks.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, [".dev"]);
     }
@@ -215,7 +543,8 @@ mod tests {
         )
         .expect("Makefile should be written");
 
-        let tasks = extract_tasks(dir.path()).expect("Makefile targets should parse");
+        let tasks =
+            extract_tasks_from_source(&fs::read_to_string(dir.path().join("Makefile")).unwrap());
 
         assert_eq!(
             tasks,
@@ -239,7 +568,8 @@ mod tests {
         )
         .expect("Makefile should be written");
 
-        let tasks = extract_tasks(dir.path()).expect("Makefile targets should parse");
+        let tasks =
+            extract_tasks_from_source(&fs::read_to_string(dir.path().join("Makefile")).unwrap());
 
         assert_eq!(
             tasks,
@@ -257,7 +587,8 @@ mod tests {
         )
         .expect("Makefile should be written");
 
-        let tasks = extract_tasks(dir.path()).expect("Makefile targets should parse");
+        let tasks =
+            extract_tasks_from_source(&fs::read_to_string(dir.path().join("Makefile")).unwrap());
 
         assert_eq!(
             tasks,

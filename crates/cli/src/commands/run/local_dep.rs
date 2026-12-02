@@ -39,6 +39,64 @@ fn installed(ctx: &ProjectContext, name: &str) -> Result<Option<(ProviderId, Ins
     Ok(None)
 }
 
+/// A plain package name, or the name and optional version in a package spec.
+fn package_spec(spec: &str) -> (&str, Option<&str>) {
+    spec.rfind('@')
+        .filter(|&at| at > 0)
+        .map_or((spec, None), |at| (&spec[..at], Some(&spec[at + 1..])))
+}
+
+/// A versioned request may use a local package only when its manifest proves
+/// that exact version. Tags and ranges remain the package manager's decision.
+fn installed_spec(ctx: &ProjectContext, spec: &str) -> Result<Option<(ProviderId, Installed)>> {
+    let (name, version) = package_spec(spec);
+    let Some((provider, package)) = installed(ctx, name)? else {
+        return Ok(None);
+    };
+    if let Some(version) = version {
+        let Ok(expected) = semver::Version::parse(version.strip_prefix('v').unwrap_or(version))
+        else {
+            return Ok(None);
+        };
+        // Plug'n'Play reports package ownership but not the installed version.
+        if provider != ProviderId::PackageJson {
+            return Ok(None);
+        }
+        let manifest: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(package.at.join("package.json"))?)?;
+        let actual = manifest["version"]
+            .as_str()
+            .and_then(|version| semver::Version::parse(version).ok());
+        if manifest["name"].as_str() != Some(name) || actual.as_ref() != Some(&expected) {
+            return Ok(None);
+        }
+    }
+    Ok(Some((provider, package)))
+}
+
+/// A project binary is foreign only if the selected package does not own it.
+/// This lets a versioned package fetch replace its own installed binary while
+/// retaining protection against a different package's same-named executable.
+pub(super) fn foreign_project_bin(
+    ctx: &ProjectContext,
+    package: &str,
+    bin: &str,
+) -> Result<Option<PathBuf>> {
+    let Some(shadow) = super::dispatch::project_bin(ctx, bin) else {
+        return Ok(None);
+    };
+    let (name, _) = package_spec(package);
+    if let Some((_, installed)) = installed(ctx, name)?
+        && let Some(owned) = installed.bins.iter().find(|owned| owned.name == bin)
+        && let BinRuns::File(path) = &owned.runs
+        && let (Ok(owned), Ok(shadow)) = (path.canonicalize(), shadow.canonicalize())
+        && owned == shadow
+    {
+        return Ok(None);
+    }
+    Ok(Some(shadow))
+}
+
 /// How an installed package's own binary runs.
 pub(super) fn installed_binary(ctx: &ProjectContext, token: &str) -> Result<Option<DepBin>> {
     let Some((provider, package)) = installed(ctx, token)? else {
@@ -68,11 +126,55 @@ pub(super) fn try_selected_package(
     bin: &str,
     args: &[String],
 ) -> Result<Option<ResolvedBin>> {
-    let Some((provider, installed)) = installed(ctx, package)? else {
+    let Some((provider, installed)) = installed_spec(ctx, package)? else {
         return Ok(None);
     };
     let found = named_bin(package, bin, &installed)?;
     let prepared = super::core::prepare(ctx, overrides, bin)?;
+    plan_installed(provider, package, &installed, found, &prepared, args).map(Some)
+}
+
+/// Resolve an explicit package execution from the package's own manifest,
+/// without consulting task names or their settings.
+pub(super) fn try_tool(
+    ctx: &ProjectContext,
+    prepared: &super::core::Prepared,
+    package: &str,
+    bin: Option<&str>,
+    args: &[String],
+) -> Result<Option<ResolvedBin>> {
+    let Some((provider, installed)) = installed_spec(ctx, package)? else {
+        return Ok(None);
+    };
+    let found = match bin {
+        Some(bin) => named_bin(package, bin, &installed)?,
+        None => default_bin(package, &installed)?,
+    };
+    if found.runs == BinRuns::Exec {
+        let scope = runner_core::plan::scope_at(&prepared.tree, &prepared.tree.cwd);
+        if runner_providers::REGISTRY
+            .effective(provider, &prepared.project, &scope)
+            .caps
+            .tool_exec
+            .is_none()
+        {
+            // Yarn Classic's `run` can select a project script. Only use an
+            // installed-package executor that keeps scripts out of this path.
+            return Ok(None);
+        }
+    }
+    plan_installed(provider, package, &installed, found, prepared, args).map(Some)
+}
+
+fn plan_installed(
+    provider: ProviderId,
+    package: &str,
+    installed: &Installed,
+    found: &InstalledBin,
+    prepared: &super::core::Prepared,
+    args: &[String],
+) -> Result<ResolvedBin> {
+    let bin = found.name.as_str();
     let through = match &found.runs {
         BinRuns::File(_) => String::new(),
         BinRuns::Exec => format!(", through {}", provider.label()),
@@ -106,13 +208,13 @@ pub(super) fn try_selected_package(
             .map_err(|error| anyhow!("{error:?}"))?
         }
     };
-    Ok(Some(ResolvedBin {
+    Ok(ResolvedBin {
         describe: format!(
             "{bin} from {} (package {package}{through})",
             installed.at.display()
         ),
         plan,
-    }))
+    })
 }
 
 /// The binary to run for a token naming the package itself: its only one,
@@ -134,7 +236,7 @@ fn default_bin<'a>(token: &str, package: &'a Installed) -> Result<&'a InstalledB
     };
     bail!(
         "{token} exposes {} binaries ({}); none is named after the package.\nhint: pick one with \
-         `run --package {token} {first}`.",
+         `run x --package {token} {first}`.",
         names.len(),
         names.join(", "),
     )
@@ -220,7 +322,7 @@ mod tests {
             default_bin("typescript", &installed).expect_err("ambiguous")
         );
         assert!(text.contains("tsc, tsserver"), "{text}");
-        assert!(text.contains("run --package typescript tsc"), "{text}");
+        assert!(text.contains("run x --package typescript tsc"), "{text}");
     }
 
     #[test]

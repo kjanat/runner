@@ -39,6 +39,12 @@ pub const PROVIDER: Provider = Provider {
     caps: Capabilities {
         writes: super::WRITES,
         probe_priority: 1,
+        tool_exec: Some(ExecCap {
+            program: None,
+            argv: t!["x", Name, Args],
+            reach: Reach::Network,
+            accepts: NameShape::BARE.union(NameShape::VERSIONED),
+        }),
         package_exec: Some(ExecCap {
             program: None,
             argv: t!["x", "--package", Package, Name, Args],
@@ -85,6 +91,7 @@ pub const PROVIDER: Provider = Provider {
         clean: Some(super::CLEAN),
         as_runtime: Some(RuntimeCap {
             package_exec: Some(t!["x", "--bun", "--package", Package, Name, Args]),
+            tool_exec: Some(t!["x", "--bun", Name, Args]),
             run_task: Some(t!["--bun", "run", Quiet, Task, Args]),
             exec: Some(t!["x", "--bun", Name, Args]),
         }),

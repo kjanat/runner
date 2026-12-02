@@ -228,7 +228,7 @@ pub(super) fn resolve_dispatch(
 
 /// Print the arrow for a local file or installed binary and configure its
 /// process for the project.
-fn spawn_plan(
+pub(super) fn spawn_plan(
     root: &std::path::Path,
     overrides: &ResolutionOverrides,
     token: &str,
@@ -268,7 +268,7 @@ fn dispatch_by_package(
         print_pm_explain(overrides, &dep.describe);
         return Ok(Some(spawn_plan(&ctx.root, overrides, bin, args, dep.plan)?));
     }
-    if let Some(shadow) = project_bin(ctx, bin) {
+    if let Some(shadow) = super::local_dep::foreign_project_bin(ctx, package, bin)? {
         bail!(
             "{package} is not installed, and `{bin}` at {} belongs to another package; a fetched \
              {package} lacking `{bin}` would fall through to that one, so install {package} to \
@@ -676,7 +676,7 @@ pub(crate) fn refusal_error(
             {
                 return anyhow!(
                     "`{name}` is not a task and no present tool executes it: name the package \
-                     with `--package` and the binary as the task, e.g. `run --package {spec} \
+                     with `--package` and the binary explicitly, e.g. `run x --package {spec} \
                      <bin>`"
                 );
             }
@@ -687,7 +687,8 @@ pub(crate) fn refusal_error(
             )
         }
         Refusal::Declined { name, argv, .. } => anyhow!(
-            "task {name:?} not found. {}",
+            "task {name:?} not found. {}\nhint: use `runner x {name}` to execute a package \
+             explicitly.",
             crate::commands::network_refused(&crate::commands::running(argv))
         ),
         Refusal::NoCapability {
@@ -769,7 +770,7 @@ fn origin(layer: &runner_core::Layer, flag: &str, variable: &str) -> String {
 
 /// `name` in the executable directories of the providers present where
 /// runner was started, and nowhere else.
-fn project_bin(ctx: &ProjectContext, name: &str) -> Option<std::path::PathBuf> {
+pub(super) fn project_bin(ctx: &ProjectContext, name: &str) -> Option<std::path::PathBuf> {
     let project = ctx.project.as_ref().ok()?;
     let tree = super::core::tree(ctx);
     let scope = runner_core::plan::scope_at(&tree, &tree.cwd);
@@ -1484,6 +1485,10 @@ mod tests {
                 runtime: ProviderId::Bun,
                 origin: OverrideOrigin::CliFlag,
             }),
+            download: crate::resolver::DownloadPolicy {
+                value: crate::config::Download::Allow,
+                explicit: true,
+            },
             ..ResolutionOverrides::default()
         };
 
@@ -1516,6 +1521,10 @@ mod tests {
                 pm: ProviderId::Uv,
                 origin: OverrideOrigin::CliFlag,
             }),
+            download: crate::resolver::DownloadPolicy {
+                value: crate::config::Download::Allow,
+                explicit: true,
+            },
             ..ResolutionOverrides::default()
         };
 
