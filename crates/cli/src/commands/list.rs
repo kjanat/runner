@@ -122,12 +122,8 @@ fn format_conflicts(
             if group.iter().map(|t| t.source).collect::<HashSet<_>>().len() < 2 {
                 return None;
             }
-            let winner = observed.as_ref()?.winner(ctx, &group)?;
-            if overrides
-                .task(&crate::commands::run::task_output_key(winner))
-                .source
-                .is_some()
-            {
+            let (winner, task_source_pinned) = observed.as_ref()?.winner(ctx, &group)?;
+            if task_source_pinned {
                 return None;
             }
             let mut shadowed: Vec<&'static str> = group
@@ -277,6 +273,36 @@ mod tests {
             report.contains("build: runs just, shadows package.json"),
             "{report}"
         );
+    }
+
+    #[test]
+    fn format_conflicts_omits_a_collision_resolved_by_a_qualified_source_pin() {
+        let ctx = ctx_with_tasks(vec![
+            task("build", ProviderId::Just),
+            task("build", ProviderId::Cargo),
+            task("test", ProviderId::Just),
+            task("test", ProviderId::Cargo),
+        ]);
+        let overrides = ResolutionOverrides {
+            config: Some(ctx.root.join("runner.toml")),
+            tasks: [(
+                "just:build".into(),
+                crate::resolver::TaskChoice {
+                    source: Some(ProviderId::Cargo),
+                    ..Default::default()
+                },
+            )]
+            .into(),
+            ..ResolutionOverrides::default()
+        };
+
+        let report = format_conflicts(&ctx, &overrides, false).expect("test is still a collision");
+        assert!(report.contains("1 name conflict"), "{report}");
+        assert!(
+            report.contains("test: runs just, shadows cargo"),
+            "{report}"
+        );
+        assert!(!report.contains("build:"), "{report}");
     }
 
     #[test]
