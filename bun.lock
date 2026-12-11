@@ -40,7 +40,7 @@
   "catalog": {
     "@biomejs/biome": "^2.5",
     "@kjanat/fmt": "^0.66.0",
-    "@kprint/kprint": "^0.65.0",
+    "@kprint/kprint": "^0.66.0",
     "@types/bun": "^1.4",
     "@types/node": ">=22.18.0",
     "runner-run": "npm:runner-run@^0.28.0",
@@ -198,39 +198,39 @@
 
     "@kjanat/fmt": ["@kjanat/fmt@0.66.0", "", { "dependencies": { "@kprint/kprint": "0.66.0" }, "bin": { "fmt": "fmt.cjs", "kfmt": "fmt.cjs" } }, "sha512-ZRTJHAnmjVa8xJJz/8lUICid/yJmCT00noovEf17Rnw9hqj7A6n3Wmy3g6I4KxnhkLdimnMZdmAI7kOj9sj1bg=="],
 
-    "@kprint/kprint": ["@kprint/kprint@0.65.0", "", { "optionalDependencies": { "@kprint/kprint-android-arm64": "0.65.0", "@kprint/kprint-android-x64": "0.65.0", "@kprint/kprint-darwin-arm64": "0.65.0", "@kprint/kprint-darwin-x64": "0.65.0", "@kprint/kprint-freebsd-x64": "0.65.0", "@kprint/kprint-linux-arm64-glibc": "0.65.0", "@kprint/kprint-linux-arm64-musl": "0.65.0", "@kprint/kprint-linux-loong64-glibc": "0.65.0", "@kprint/kprint-linux-loong64-musl": "0.65.0", "@kprint/kprint-linux-ppc64-glibc": "0.65.0", "@kprint/kprint-linux-ppc64-musl": "0.65.0", "@kprint/kprint-linux-riscv64-glibc": "0.65.0", "@kprint/kprint-linux-x64-glibc": "0.65.0", "@kprint/kprint-linux-x64-musl": "0.65.0", "@kprint/kprint-win32-arm64": "0.65.0", "@kprint/kprint-win32-x64": "0.65.0" }, "hasInstallScript": true, "bin": { "dprint": "bin.cjs", "kprint": "bin.cjs" } }, "sha512-CDcdovPy/6TxVDj8Gg8ACPhBFeDDH8Z9zuG35amnk55gusGOSh+WIfEj1F5EwrnSdzCLyw8yW0F/Rwv69RF2YA=="],
+    "@kprint/kprint": ["@kprint/kprint@0.66.0", "", { "optionalDependencies": { "@kprint/kprint-android-arm64": "0.66.0", "@kprint/kprint-android-x64": "0.66.0", "@kprint/kprint-darwin-arm64": "0.66.0", "@kprint/kprint-darwin-x64": "0.66.0", "@kprint/kprint-freebsd-x64": "0.66.0", "@kprint/kprint-linux-arm64-glibc": "0.66.0", "@kprint/kprint-linux-arm64-musl": "0.66.0", "@kprint/kprint-linux-loong64-glibc": "0.66.0", "@kprint/kprint-linux-loong64-musl": "0.66.0", "@kprint/kprint-linux-ppc64-glibc": "0.66.0", "@kprint/kprint-linux-ppc64-musl": "0.66.0", "@kprint/kprint-linux-riscv64-glibc": "0.66.0", "@kprint/kprint-linux-x64-glibc": "0.66.0", "@kprint/kprint-linux-x64-musl": "0.66.0", "@kprint/kprint-win32-arm64": "0.66.0", "@kprint/kprint-win32-x64": "0.66.0" }, "hasInstallScript": true, "bin": { "dprint": "bin.cjs", "kprint": "bin.cjs" } }, "sha512-m+9BnrnOz+Xbe+KX3vjXmvMcdTw/4T+ATe12rwcNskIPqWqplqfs+a8F3jiDlfZynz9iVqRem0M6uVu6u2nXDA=="],
 
-    "@kprint/kprint-android-arm64": ["@kprint/kprint-android-arm64@0.65.0", "", { "os": "android", "cpu": "arm64" }, "sha512-uk1/v2eSpskf6oT71+qWWyrMHOPme68AnEbxdC/6wdpxL1ib2hWvIWz4ukr8Ru61cjoQqe7enGu1r6QbP4ZssA=="],
+    "@kprint/kprint-android-arm64": ["@kprint/kprint-android-arm64@0.66.0", "", { "os": "android", "cpu": "arm64" }, "sha512-EKV7KqNaCqyScV1jIc2sVsrgZzXtWLPLc5NW6bQz1N0UXrUA3Cmqsv3dChUOgaG5VxAYx3DJcNaOc5k1e1Ik2w=="],
 
-    "@kprint/kprint-android-x64": ["@kprint/kprint-android-x64@0.65.0", "", { "os": "android", "cpu": "x64" }, "sha512-kqTavssppW2f1c/1u6PZ/JHi2YaR3iIqb2Mi1D2tXD/0cRJ7UtZ4bHojXBV3YYCZ22hQc+1bveWtf1Q9j1nkJQ=="],
+    "@kprint/kprint-android-x64": ["@kprint/kprint-android-x64@0.66.0", "", { "os": "android", "cpu": "x64" }, "sha512-bZj8GqyBO0Cai4R9t+66UA7oO3RKrKIFYNdYPhYvT1rtQ+4ThkYOpBt6dEs+SexeBwqIa2eaVKtJpXybzEuwlA=="],
 
-    "@kprint/kprint-darwin-arm64": ["@kprint/kprint-darwin-arm64@0.65.0", "", { "os": "darwin", "cpu": "arm64" }, "sha512-2kwd8o/todjiwJjvUgxsKFwzrv5zZRL3q8A1iB1u/6rpSG7KRcXkQ/c7HaA6bDNv3AVeUvHj9SKrjohfhOd61Q=="],
+    "@kprint/kprint-darwin-arm64": ["@kprint/kprint-darwin-arm64@0.66.0", "", { "os": "darwin", "cpu": "arm64" }, "sha512-KpCbeZ1qldf71nVbtDPPaF8Cccjcx4hhkrPejoFaNX5iGtmyJN8eMBG/RJtt08UZvaqcoVz8GIawLhNv/UE/Ig=="],
 
-    "@kprint/kprint-darwin-x64": ["@kprint/kprint-darwin-x64@0.65.0", "", { "os": "darwin", "cpu": "x64" }, "sha512-bXJfuetBwSDdpP37whd27jLlzp14ak5bWNrxomvjOxFl+rTtEyBKzxl+x4SIbGLsAHh21FmtH2rf01t8j4pxUA=="],
+    "@kprint/kprint-darwin-x64": ["@kprint/kprint-darwin-x64@0.66.0", "", { "os": "darwin", "cpu": "x64" }, "sha512-WJYwBPoMUSefMsumI2/kIj7FOWpv19jzIaB5qHkDXD0l+nFBMkgBcoshFFFf4mi8cKklYQW3qUzwIEO7L4YO2Q=="],
 
-    "@kprint/kprint-freebsd-x64": ["@kprint/kprint-freebsd-x64@0.65.0", "", { "os": "freebsd", "cpu": "x64" }, "sha512-KlqpJQdDwHUndhgGidFNaePIfHZFQfpgzabFPMyyuKpo/JBYWZZ/lncabmD5b4gKCkt4fKWkzHUDdIlFSDx8nw=="],
+    "@kprint/kprint-freebsd-x64": ["@kprint/kprint-freebsd-x64@0.66.0", "", { "os": "freebsd", "cpu": "x64" }, "sha512-J/zAlCo2E7bMFxabIIm92VECUzjjpPoktFWFMwGS2ul1B5JlaI23y4P3wXJS7nAwkJVVUZ4kSadZhCR+H77wgw=="],
 
-    "@kprint/kprint-linux-arm64-glibc": ["@kprint/kprint-linux-arm64-glibc@0.65.0", "", { "os": "linux", "cpu": "arm64", "libc": "glibc" }, "sha512-5FXgbs8ztq9c09YgB9k4JjdfT/ozMurvqavUvYZkawdSZLYGmoqwOTmrevSXmEeeXF9hJrFmeEoc8W37CdvyTw=="],
+    "@kprint/kprint-linux-arm64-glibc": ["@kprint/kprint-linux-arm64-glibc@0.66.0", "", { "os": "linux", "cpu": "arm64", "libc": "glibc" }, "sha512-4CmO5FW5bzYawydrhwo3uNnNtOuk6hN7qerxpri53Lg/RcpvQhEjpYq5ISZ2Mn3t/JgMLfWnfNgV4g/If/sT9A=="],
 
-    "@kprint/kprint-linux-arm64-musl": ["@kprint/kprint-linux-arm64-musl@0.65.0", "", { "os": "linux", "cpu": "arm64", "libc": "musl" }, "sha512-ADCUacZkv4SKaOAnsV6p3lG0tHv8rDpAJqBLxuBze8tCavF7kiKeNKK+XTmT7LNuvMaaKKOu6L2nadyTIHNXMQ=="],
+    "@kprint/kprint-linux-arm64-musl": ["@kprint/kprint-linux-arm64-musl@0.66.0", "", { "os": "linux", "cpu": "arm64", "libc": "musl" }, "sha512-mYxa25XGsT69Jfk/w3jgCCfa8WK0RJoiO6uZMRqIXGjjTBF/jsFL/6G6ZnuxWF9skk9qa12zHWvQ70d/CR49dw=="],
 
-    "@kprint/kprint-linux-loong64-glibc": ["@kprint/kprint-linux-loong64-glibc@0.65.0", "", { "os": "linux", "cpu": "none", "libc": "glibc" }, "sha512-fZFZ1x3CKkKBolGm2ihnazhosfj35dFt1e1sQ36MpZ/zEYKWIe2VWQhi8ZNCeh/6CuANAsYngScGXrwufFiZFA=="],
+    "@kprint/kprint-linux-loong64-glibc": ["@kprint/kprint-linux-loong64-glibc@0.66.0", "", { "os": "linux", "cpu": "none", "libc": "glibc" }, "sha512-VJgRlhMbsJNULZ2djw2vFk5Hyf8GmaKJfSjODL+Rz4XuLDPlpeZ8eDbnprDOYJKmRzpOwBPcV5Pd7dG9Ad/Y2A=="],
 
-    "@kprint/kprint-linux-loong64-musl": ["@kprint/kprint-linux-loong64-musl@0.65.0", "", { "os": "linux", "cpu": "none", "libc": "musl" }, "sha512-+p583gS1W5irrkqNYC0f3Xk+kmnKcBOgw9cCSqs7LdlwmQgS7f4JCtZO7wYg5HjBZjnimswU3ILTwKqcnpD22Q=="],
+    "@kprint/kprint-linux-loong64-musl": ["@kprint/kprint-linux-loong64-musl@0.66.0", "", { "os": "linux", "cpu": "none", "libc": "musl" }, "sha512-5+Knc/ZjS53IjcC8xLGBBUcpBU/2b2Ng+gg36GkosI6ElE7Se1Ybv5hunnG/hHOF44y4cflHq0O4HckVNvPxCA=="],
 
-    "@kprint/kprint-linux-ppc64-glibc": ["@kprint/kprint-linux-ppc64-glibc@0.65.0", "", { "os": "linux", "cpu": "ppc64", "libc": "glibc" }, "sha512-BFi3jlfFD4dgFMXHlZDT5G+9ux4MD5+yKTPE7KpDti2+B1hPaSSk6g/81fKFknK2OD/RJUsVf7+jCQENWkTs7g=="],
+    "@kprint/kprint-linux-ppc64-glibc": ["@kprint/kprint-linux-ppc64-glibc@0.66.0", "", { "os": "linux", "cpu": "ppc64", "libc": "glibc" }, "sha512-HXkrtJhUDSJ+Et9iENxDrF/OsYcbggB4HTHae10g5B3ylB0mqYBrcT+w1nGelh+gesDmGcIO282GfFN1Cn+nZw=="],
 
-    "@kprint/kprint-linux-ppc64-musl": ["@kprint/kprint-linux-ppc64-musl@0.65.0", "", { "os": "linux", "cpu": "ppc64", "libc": "musl" }, "sha512-KIHod9mt3XnNU0b6yA6Vk2C9JlSrqUBlOAfj+i4ZxZGs1thqJtS5MM1p/XA++CEZ4Hgy7t3Oq1kNf7oClYKajA=="],
+    "@kprint/kprint-linux-ppc64-musl": ["@kprint/kprint-linux-ppc64-musl@0.66.0", "", { "os": "linux", "cpu": "ppc64", "libc": "musl" }, "sha512-81YePbhxxwLJjccWyKo7HQipgFBfwsdSbfpxpLe4rBMWCTuU6TTRQC27Y8OFN+AzH5AFPxpb55GRho0QK25sbA=="],
 
-    "@kprint/kprint-linux-riscv64-glibc": ["@kprint/kprint-linux-riscv64-glibc@0.65.0", "", { "os": "linux", "cpu": "none", "libc": "glibc" }, "sha512-YyjDGHhIwkt0wG4uhAshv22kY4M7tdqWyLgC+Xi77lbJexqq5ByxlIxBCuzEGw+RYSTy/FVwEFwS30n5+6WKUQ=="],
+    "@kprint/kprint-linux-riscv64-glibc": ["@kprint/kprint-linux-riscv64-glibc@0.66.0", "", { "os": "linux", "cpu": "none", "libc": "glibc" }, "sha512-cRsEZV2j30UlgNpqcgMQcCFdfHbbkTElDLuXBNmkiGnT/+t4hMpH9rBtoQrzrPwh/rg1cWNpAU+Y5jurbGgg3g=="],
 
-    "@kprint/kprint-linux-x64-glibc": ["@kprint/kprint-linux-x64-glibc@0.65.0", "", { "os": "linux", "cpu": "x64", "libc": "glibc" }, "sha512-7XEZ8KaF8q0VQ5WtJt2/xCGaSUDGvzF307mmVbO66+S8UXQXo+nnxy4eOmZJO0EpX2tb61eQpBA6REljOZTz/g=="],
+    "@kprint/kprint-linux-x64-glibc": ["@kprint/kprint-linux-x64-glibc@0.66.0", "", { "os": "linux", "cpu": "x64", "libc": "glibc" }, "sha512-EHS0Is/Z0jPHBJ++2UWsihYj6uOaZmX/+++UpMynOgcZYuk4uLjkP8VUTZK8mvFbmHVvHkDjbdH6HAEYI6ERBg=="],
 
-    "@kprint/kprint-linux-x64-musl": ["@kprint/kprint-linux-x64-musl@0.65.0", "", { "os": "linux", "cpu": "x64", "libc": "musl" }, "sha512-1dXiq7vMiyA79nAJJFaYSf/8cVyanDfT+vVlc28VnwUMa+JNPvete0xTbrFC7LjE/PKTdIUUVHAWwu+Hgp8dCw=="],
+    "@kprint/kprint-linux-x64-musl": ["@kprint/kprint-linux-x64-musl@0.66.0", "", { "os": "linux", "cpu": "x64", "libc": "musl" }, "sha512-LsLRfK7B6M9iYa8PfaABLfuG7go6t0J16SnZBvg9wR+DNLr8Mx4Q4qHkYzQfO6aA1Uy64bbWxKsuULN0xqAuMg=="],
 
-    "@kprint/kprint-win32-arm64": ["@kprint/kprint-win32-arm64@0.65.0", "", { "os": "win32", "cpu": "arm64" }, "sha512-wNmrk0eshGNgChdV1QDVNzLX3NePGNJ5dnAhrUu3UWIxMRtZweVwy3l2ph/3keXnV81XiZXIc3NMju7/Rp5pMw=="],
+    "@kprint/kprint-win32-arm64": ["@kprint/kprint-win32-arm64@0.66.0", "", { "os": "win32", "cpu": "arm64" }, "sha512-cd+PPO4fJ1Gv9sdkeHKIogoFgLIljQX2fsr/iLRAYCPX7eYhxDQP10U5LYn4e9qMnIUOE3/Tp2DdmGvCiw1N6g=="],
 
-    "@kprint/kprint-win32-x64": ["@kprint/kprint-win32-x64@0.65.0", "", { "os": "win32", "cpu": "x64" }, "sha512-xPP2HGq1uEbjteyubO3HH5+XtG8pvfK3DhHNVpY2PGUS7op6rqJ3jplFOUp5ZyNBE/PfTBvgT5bZ4Imp3ENzrA=="],
+    "@kprint/kprint-win32-x64": ["@kprint/kprint-win32-x64@0.66.0", "", { "os": "win32", "cpu": "x64" }, "sha512-MDlY5QfdeDDbqGS99Q+2MCRbXH7o6IQC49oNS1C35lXXdF9CHTWZvpieLr5N9OZ+hhrQHFQt1NNXSV26vTvBHQ=="],
 
     "@poppinss/colors": ["@poppinss/colors@4.1.6", "", { "dependencies": { "kleur": "^4.1.5" } }, "sha512-H9xkIdFswbS8n1d6vmRd8+c10t2Qe+rZITbbDHHkQixH5+2x1FDGmi/0K+WgWiqQFKPSlIYB7jlH6Kpfn6Fleg=="],
 
@@ -367,39 +367,5 @@
     "youch": ["youch@4.1.0-beta.10", "", { "dependencies": { "@poppinss/colors": "^4.1.5", "@poppinss/dumper": "^0.6.4", "@speed-highlight/core": "^1.2.7", "cookie": "^1.0.2", "youch-core": "^0.3.3" } }, "sha512-rLfVLB4FgQneDr0dv1oddCVZmKjcJ6yX6mS4pU82Mq/Dt9a3cLZQ62pDBL4AUO+uVrCvtWz3ZFUL2HFAFJ/BXQ=="],
 
     "youch-core": ["youch-core@0.3.3", "", { "dependencies": { "@poppinss/exception": "^1.2.2", "error-stack-parser-es": "^1.0.5" } }, "sha512-ho7XuGjLaJ2hWHoK8yFnsUGy2Y5uDpqSTq1FkHLK4/oqKtyUU1AFbOOxY4IpC9f0fTLjwYbslUz0Po5BpD1wrA=="],
-
-    "@kjanat/fmt/@kprint/kprint": ["@kprint/kprint@0.66.0", "", { "optionalDependencies": { "@kprint/kprint-android-arm64": "0.66.0", "@kprint/kprint-android-x64": "0.66.0", "@kprint/kprint-darwin-arm64": "0.66.0", "@kprint/kprint-darwin-x64": "0.66.0", "@kprint/kprint-freebsd-x64": "0.66.0", "@kprint/kprint-linux-arm64-glibc": "0.66.0", "@kprint/kprint-linux-arm64-musl": "0.66.0", "@kprint/kprint-linux-loong64-glibc": "0.66.0", "@kprint/kprint-linux-loong64-musl": "0.66.0", "@kprint/kprint-linux-ppc64-glibc": "0.66.0", "@kprint/kprint-linux-ppc64-musl": "0.66.0", "@kprint/kprint-linux-riscv64-glibc": "0.66.0", "@kprint/kprint-linux-x64-glibc": "0.66.0", "@kprint/kprint-linux-x64-musl": "0.66.0", "@kprint/kprint-win32-arm64": "0.66.0", "@kprint/kprint-win32-x64": "0.66.0" }, "hasInstallScript": true, "bin": { "dprint": "bin.cjs", "kprint": "bin.cjs" } }, "sha512-m+9BnrnOz+Xbe+KX3vjXmvMcdTw/4T+ATe12rwcNskIPqWqplqfs+a8F3jiDlfZynz9iVqRem0M6uVu6u2nXDA=="],
-
-    "@kjanat/fmt/@kprint/kprint/@kprint/kprint-android-arm64": ["@kprint/kprint-android-arm64@0.66.0", "", { "os": "android", "cpu": "arm64" }, "sha512-EKV7KqNaCqyScV1jIc2sVsrgZzXtWLPLc5NW6bQz1N0UXrUA3Cmqsv3dChUOgaG5VxAYx3DJcNaOc5k1e1Ik2w=="],
-
-    "@kjanat/fmt/@kprint/kprint/@kprint/kprint-android-x64": ["@kprint/kprint-android-x64@0.66.0", "", { "os": "android", "cpu": "x64" }, "sha512-bZj8GqyBO0Cai4R9t+66UA7oO3RKrKIFYNdYPhYvT1rtQ+4ThkYOpBt6dEs+SexeBwqIa2eaVKtJpXybzEuwlA=="],
-
-    "@kjanat/fmt/@kprint/kprint/@kprint/kprint-darwin-arm64": ["@kprint/kprint-darwin-arm64@0.66.0", "", { "os": "darwin", "cpu": "arm64" }, "sha512-KpCbeZ1qldf71nVbtDPPaF8Cccjcx4hhkrPejoFaNX5iGtmyJN8eMBG/RJtt08UZvaqcoVz8GIawLhNv/UE/Ig=="],
-
-    "@kjanat/fmt/@kprint/kprint/@kprint/kprint-darwin-x64": ["@kprint/kprint-darwin-x64@0.66.0", "", { "os": "darwin", "cpu": "x64" }, "sha512-WJYwBPoMUSefMsumI2/kIj7FOWpv19jzIaB5qHkDXD0l+nFBMkgBcoshFFFf4mi8cKklYQW3qUzwIEO7L4YO2Q=="],
-
-    "@kjanat/fmt/@kprint/kprint/@kprint/kprint-freebsd-x64": ["@kprint/kprint-freebsd-x64@0.66.0", "", { "os": "freebsd", "cpu": "x64" }, "sha512-J/zAlCo2E7bMFxabIIm92VECUzjjpPoktFWFMwGS2ul1B5JlaI23y4P3wXJS7nAwkJVVUZ4kSadZhCR+H77wgw=="],
-
-    "@kjanat/fmt/@kprint/kprint/@kprint/kprint-linux-arm64-glibc": ["@kprint/kprint-linux-arm64-glibc@0.66.0", "", { "os": "linux", "cpu": "arm64", "libc": "glibc" }, "sha512-4CmO5FW5bzYawydrhwo3uNnNtOuk6hN7qerxpri53Lg/RcpvQhEjpYq5ISZ2Mn3t/JgMLfWnfNgV4g/If/sT9A=="],
-
-    "@kjanat/fmt/@kprint/kprint/@kprint/kprint-linux-arm64-musl": ["@kprint/kprint-linux-arm64-musl@0.66.0", "", { "os": "linux", "cpu": "arm64", "libc": "musl" }, "sha512-mYxa25XGsT69Jfk/w3jgCCfa8WK0RJoiO6uZMRqIXGjjTBF/jsFL/6G6ZnuxWF9skk9qa12zHWvQ70d/CR49dw=="],
-
-    "@kjanat/fmt/@kprint/kprint/@kprint/kprint-linux-loong64-glibc": ["@kprint/kprint-linux-loong64-glibc@0.66.0", "", { "os": "linux", "cpu": "none", "libc": "glibc" }, "sha512-VJgRlhMbsJNULZ2djw2vFk5Hyf8GmaKJfSjODL+Rz4XuLDPlpeZ8eDbnprDOYJKmRzpOwBPcV5Pd7dG9Ad/Y2A=="],
-
-    "@kjanat/fmt/@kprint/kprint/@kprint/kprint-linux-loong64-musl": ["@kprint/kprint-linux-loong64-musl@0.66.0", "", { "os": "linux", "cpu": "none", "libc": "musl" }, "sha512-5+Knc/ZjS53IjcC8xLGBBUcpBU/2b2Ng+gg36GkosI6ElE7Se1Ybv5hunnG/hHOF44y4cflHq0O4HckVNvPxCA=="],
-
-    "@kjanat/fmt/@kprint/kprint/@kprint/kprint-linux-ppc64-glibc": ["@kprint/kprint-linux-ppc64-glibc@0.66.0", "", { "os": "linux", "cpu": "ppc64", "libc": "glibc" }, "sha512-HXkrtJhUDSJ+Et9iENxDrF/OsYcbggB4HTHae10g5B3ylB0mqYBrcT+w1nGelh+gesDmGcIO282GfFN1Cn+nZw=="],
-
-    "@kjanat/fmt/@kprint/kprint/@kprint/kprint-linux-ppc64-musl": ["@kprint/kprint-linux-ppc64-musl@0.66.0", "", { "os": "linux", "cpu": "ppc64", "libc": "musl" }, "sha512-81YePbhxxwLJjccWyKo7HQipgFBfwsdSbfpxpLe4rBMWCTuU6TTRQC27Y8OFN+AzH5AFPxpb55GRho0QK25sbA=="],
-
-    "@kjanat/fmt/@kprint/kprint/@kprint/kprint-linux-riscv64-glibc": ["@kprint/kprint-linux-riscv64-glibc@0.66.0", "", { "os": "linux", "cpu": "none", "libc": "glibc" }, "sha512-cRsEZV2j30UlgNpqcgMQcCFdfHbbkTElDLuXBNmkiGnT/+t4hMpH9rBtoQrzrPwh/rg1cWNpAU+Y5jurbGgg3g=="],
-
-    "@kjanat/fmt/@kprint/kprint/@kprint/kprint-linux-x64-glibc": ["@kprint/kprint-linux-x64-glibc@0.66.0", "", { "os": "linux", "cpu": "x64", "libc": "glibc" }, "sha512-EHS0Is/Z0jPHBJ++2UWsihYj6uOaZmX/+++UpMynOgcZYuk4uLjkP8VUTZK8mvFbmHVvHkDjbdH6HAEYI6ERBg=="],
-
-    "@kjanat/fmt/@kprint/kprint/@kprint/kprint-linux-x64-musl": ["@kprint/kprint-linux-x64-musl@0.66.0", "", { "os": "linux", "cpu": "x64", "libc": "musl" }, "sha512-LsLRfK7B6M9iYa8PfaABLfuG7go6t0J16SnZBvg9wR+DNLr8Mx4Q4qHkYzQfO6aA1Uy64bbWxKsuULN0xqAuMg=="],
-
-    "@kjanat/fmt/@kprint/kprint/@kprint/kprint-win32-arm64": ["@kprint/kprint-win32-arm64@0.66.0", "", { "os": "win32", "cpu": "arm64" }, "sha512-cd+PPO4fJ1Gv9sdkeHKIogoFgLIljQX2fsr/iLRAYCPX7eYhxDQP10U5LYn4e9qMnIUOE3/Tp2DdmGvCiw1N6g=="],
-
-    "@kjanat/fmt/@kprint/kprint/@kprint/kprint-win32-x64": ["@kprint/kprint-win32-x64@0.66.0", "", { "os": "win32", "cpu": "x64" }, "sha512-MDlY5QfdeDDbqGS99Q+2MCRbXH7o6IQC49oNS1C35lXXdF9CHTWZvpieLr5N9OZ+hhrQHFQt1NNXSV26vTvBHQ=="],
   }
 }
