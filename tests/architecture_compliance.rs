@@ -1076,6 +1076,337 @@ fn qualified_task_environment_overrides_the_bare_task() {
     assert_eq!(output.stdout, b"qualified");
 }
 
+fn member_task_config_fixture(config: &str) -> Fixture {
+    let fixture = Fixture::new();
+    std::fs::create_dir_all(fixture.0.join(".git")).unwrap();
+    fixture.file(
+        "package.json",
+        r#"{"name":"root","private":true,"packageManager":"npm@11.0.0","workspaces":["app"],"scripts":{"first":"echo root"}}"#,
+    );
+    std::fs::create_dir_all(fixture.0.join("app")).unwrap();
+    fixture.file(
+        "app/package.json",
+        r#"{"name":"app","scripts":{"first":"echo member"}}"#,
+    );
+    fixture.file("Makefile", "first:\n\t@echo root-make\n");
+    fixture.executable(
+        "bin/make",
+        r#"#!/bin/sh
+for arg do
+  case "$arg" in
+    --version) echo 11.0.0; exit 0;;
+    --print-data-base) exit 2;;
+  esac
+done
+printf '%s\n' "$*" >> "$AUDIT_LOG"
+"#,
+    );
+    fixture.executable(
+        "bin/npm",
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 11.0.0; else printf 'member:%s\\n' \
+         \"$AUDIT_VALUE\"; fi\n",
+    );
+    fixture.file("runner.toml", config);
+    fixture
+}
+
+#[test]
+fn root_task_settings_do_not_escape_into_member_dispatch() {
+    let fixture = member_task_config_fixture(
+        r#"
+[env]
+AUDIT_VALUE = "project"
+[tasks.first]
+source = "make"
+pm = "bun"
+runtime.javascript = "deno"
+[tasks.first.output]
+progress = false
+[tasks.first.output.task]
+stdout = false
+[tasks.first.env]
+AUDIT_VALUE = "root-bare"
+[tasks."package.json:first".env]
+AUDIT_VALUE = "root-source"
+"#,
+    );
+    for (dir, token) in [
+        (".", "app:first"),
+        (".", "app:package.json#first"),
+        ("app", "first"),
+        ("app", "package.json:first"),
+    ] {
+        for mode in [vec!["run", token], vec!["run", "-s", token]] {
+            let mut args = vec!["--dir", dir];
+            args.extend(mode);
+            let output = fixture.run(&args, "false");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{args:?}: {stderr}");
+            assert_eq!(output.stdout, b"member:project\n", "{args:?}");
+            assert!(stderr.contains("→ package.json"), "{args:?}: {stderr}");
+        }
+
+        let output = fixture.run(&["--dir", dir, "why", token, "--json"], "false");
+        assert!(
+            output.status.success(),
+            "{dir}/{token}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["selected"]["task"]["fqn"], "app:package.json#first");
+        assert_eq!(report["output"]["stdout"], "inherit");
+    }
+}
+
+#[test]
+fn member_task_settings_override_only_their_own_scope() {
+    let fixture = member_task_config_fixture(
+        r#"
+[env]
+AUDIT_VALUE = "project"
+[tasks.first]
+source = "make"
+pm = "bun"
+[tasks.first.output.task]
+stdout = false
+[tasks.first.env]
+AUDIT_VALUE = "root"
+[tasks."app:first"]
+source = "package.json"
+pm = "npm"
+[tasks."app:first".env]
+AUDIT_VALUE = "member"
+[tasks."app:package.json#first".env]
+AUDIT_VALUE = "member-fqn"
+"#,
+    );
+    for (dir, token) in [(".", "app:first"), ("app", "first")] {
+        let output = fixture.run(&["--dir", dir, "run", token], "false");
+        assert!(
+            output.status.success(),
+            "{dir}/{token}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, b"member:member-fqn\n");
+    }
+}
+
+#[test]
+fn source_specific_task_pins_survive_scoped_selection_and_preview() {
+    for key in ["package.json:first", "root:package.json#first"] {
+        let fixture = Fixture::new();
+        fixture.file("Makefile", "first:\n\t@echo make\n");
+        fixture.file(
+            "runner.toml",
+            &format!("[tasks.\"{key}\"]\nsource = 'make'\n"),
+        );
+        fixture.executable(
+            "bin/make",
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 11.0.0; else printf 'make:%s\\n' \
+             \"$*\"; fi\n",
+        );
+        let run = fixture.run(&["run", "first"], "false");
+        assert!(
+            run.status.success(),
+            "{key}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert_eq!(run.stdout, b"make:first\n", "{key}");
+
+        let why = fixture.run(&["why", "first", "--json"], "false");
+        assert!(
+            why.status.success(),
+            "{key}: {}",
+            String::from_utf8_lossy(&why.stderr)
+        );
+        let report: serde_json::Value = serde_json::from_slice(&why.stdout).unwrap();
+        assert_eq!(
+            report["selected"]["task"]["kind"], "make",
+            "{key}: {report}"
+        );
+        assert_eq!(
+            report["selected"]["task"]["resolved"], "make first",
+            "{key}: {report}"
+        );
+    }
+}
+
+#[test]
+fn per_task_source_pins_cannot_move_between_root_and_member_scopes() {
+    let fixture = member_task_config_fixture("[tasks.first]\nsource = 'package.json'\n");
+    fixture.file(
+        "package.json",
+        r#"{"name":"root","private":true,"packageManager":"npm@11.0.0","workspaces":["app"]}"#,
+    );
+    for (dir, config) in [
+        (".", "[tasks.first]\nsource = 'package.json'\n"),
+        (".", "[tasks.\"make:first\"]\nsource = 'package.json'\n"),
+        ("app", "[tasks.\"app:first\"]\nsource = 'make'\n"),
+        (
+            "app",
+            "[tasks.\"app:package.json#first\"]\nsource = 'make'\n",
+        ),
+    ] {
+        fixture.file("runner.toml", config);
+        for verb in ["run", "why"] {
+            let output = fixture.run(&["--dir", dir, verb, "first"], "false");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success(), "{dir}/{verb}/{config}: {stderr}");
+            assert!(
+                stderr.contains("defines no task named \"first\""),
+                "{dir}/{verb}: {stderr}"
+            );
+            fixture.assert_not_executed();
+        }
+    }
+    // Invocation-level source selection is still allowed to select another scope.
+    fixture.file("runner.toml", "");
+    let explicit = fixture.run(&["--source", "package.json", "run", "first"], "false");
+    assert!(
+        explicit.status.success(),
+        "{}",
+        String::from_utf8_lossy(&explicit.stderr)
+    );
+    assert_eq!(explicit.stdout, b"member:\n");
+    let explicit = fixture.run(
+        &["--dir", "app", "--source", "make", "run", "first"],
+        "false",
+    );
+    assert!(
+        explicit.status.success(),
+        "{}",
+        String::from_utf8_lossy(&explicit.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.0.join("executed")).unwrap(),
+        "first\n"
+    );
+}
+
+fn cargo_alias_collision_fixture(source: &str) -> Fixture {
+    let fixture = Fixture::new();
+    std::fs::create_dir_all(fixture.0.join("project/.git")).unwrap();
+    std::fs::create_dir_all(fixture.0.join("project/.cargo")).unwrap();
+    std::fs::create_dir_all(fixture.0.join(source).parent().unwrap()).unwrap();
+    fixture.file(
+        source,
+        "[alias]\nlint = 'clippy'\nexternal_only = 'fmt --check'\n",
+    );
+    fixture.file(
+        "project/Cargo.toml",
+        "[package]\nname = 'project'\nversion = '0.1.0'\n",
+    );
+    fixture.file(
+        "project/.cargo/config.toml",
+        "[alias]\nproject_only = 'test'\n",
+    );
+    fixture.file("project/mise.toml", "[tasks.lint]\nrun = 'echo project'\n");
+    fixture.executable(
+        "bin/cargo",
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 1.90.0; else printf 'cargo:%s\\n' \
+         \"$*\"; fi\n",
+    );
+    fixture.executable(
+        "bin/mise",
+        r#"#!/bin/sh
+case "$1" in
+  --version) echo 2026.1.0;;
+  tasks) printf '[{"name":"lint","source":"%s/mise.toml","run":["echo project"]}]\n' "$PWD";;
+  run) printf 'mise:%s\n' "$*";;
+esac
+"#,
+    );
+    fixture
+}
+
+#[test]
+fn external_cargo_aliases_keep_their_origin_and_do_not_shadow_project_tasks() {
+    for (source, relative_home) in [
+        (".cargo/config.toml", false),
+        ("cargo-home/config.toml", false),
+        ("cargo-home/config.toml", true),
+    ] {
+        let fixture = cargo_alias_collision_fixture(source);
+        let cargo_home = if relative_home {
+            PathBuf::from("../cargo-home")
+        } else {
+            fixture.0.join("cargo-home")
+        };
+        let run = |args: &[&str]| {
+            support::command(env!("CARGO_BIN_EXE_runner"))
+                .env_clear()
+                .env("PATH", fixture.0.join("bin"))
+                .env("HOME", &fixture.0)
+                .env("CARGO_HOME", &cargo_home)
+                .env("RUNNER_DOWNLOAD", "false")
+                .current_dir(fixture.0.join("project"))
+                .args(args)
+                .output()
+                .unwrap()
+        };
+
+        let output = run(&["why", "lint", "--json"]);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            report["selected"]["task"]["kind"], "mise",
+            "{source}: {report}"
+        );
+        assert_eq!(report["selected"]["match"]["rank"]["origin"], "project");
+        let cargo = report["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|candidate| candidate["task"]["kind"] == "cargo")
+            .unwrap_or_else(|| panic!("external Cargo candidate missing: {source}: {report}"));
+        assert_eq!(
+            cargo["task"]["source"],
+            fixture.0.join(source).display().to_string()
+        );
+        assert_eq!(cargo["match"]["rank"]["origin"], "external");
+        assert!(
+            report["decision"]["reason"]
+                .as_str()
+                .unwrap()
+                .contains("external configuration")
+        );
+
+        for (args, expected) in [
+            (vec!["run", "lint"], "mise:run lint\n"),
+            (vec!["run", "cargo:lint"], "cargo:lint\n"),
+            (vec!["--source", "cargo", "run", "lint"], "cargo:lint\n"),
+            (vec!["run", "external_only"], "cargo:external_only\n"),
+        ] {
+            let output = run(&args);
+            assert!(
+                output.status.success(),
+                "{source}/{args:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout),
+                expected,
+                "{source}/{args:?}"
+            );
+        }
+        let human = run(&["why", "lint"]);
+        assert!(
+            human.status.success(),
+            "{}",
+            String::from_utf8_lossy(&human.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&human.stdout);
+        assert!(
+            stdout.contains("origin=project") && stdout.contains("origin=external"),
+            "{stdout}"
+        );
+    }
+}
+
 #[test]
 fn why_and_run_both_refuse_an_old_node_task_runtime() {
     let fixture = Fixture::new();

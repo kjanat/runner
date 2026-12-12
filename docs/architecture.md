@@ -319,8 +319,13 @@ provider, path, reason, runtime-choice origin and compatible runtime providers.
 The core derives alternatives from effective capabilities in the file's scope.
 Clients offer the alternatives their own interfaces support. Observation hooks
 preserve read and parse errors. A missing optional file contributes no
-evidence. `task_priority` orders otherwise unranked task sources. Provider
-defaults rank candidates; they do not remove later cascade rungs. When a task
+evidence. Same-named tasks in a scope first honor an explicitly chosen
+dispatcher, then prefer declarations inside the project root over external
+configuration, before `task_priority` orders their sources. Cargo aliases keep
+their own declaring config through hierarchy merges and recursive expansion;
+an unrelated project-local config cannot turn a parent or `$CARGO_HOME` alias
+into a project task. Explicit source selection still reaches external aliases.
+Provider defaults rank candidates; they do not remove later cascade rungs. When a task
 source has no present package manager to run it, resolution takes the first
 supporting one on `PATH` in `probe_priority` order. A provider is shaped for the op before its
 `before_plan` hook runs, so a hook can only refuse an op the provider could
@@ -567,9 +572,10 @@ pub enum Refusal {
 `select` keeps only tasks of the source `policy.source` chose and refuses as
 `NoSourceTask` when another source alone defines the name; a name no task
 carries still falls through to the later rungs. A task's `[tasks.<key>].env`
-answers to `name`, `source:name`, `member:name` for a member task and the
-`scope:source#name` FQN, least specific first, the spellings the verbosity
-and stream settings use.
+answers to `name`, `source:name` and `root:source#name` for root tasks;
+member tasks answer only to `member:name` and `member:source#name`.
+These keys layer least specific first and are shared by source, package-manager,
+runtime, verbosity and stream settings. Root task tables never apply to members.
 
 A frozen install refuses as `NoLockfile` when none of the provider's
 `Signal::Lockfile` names exists in its scope, nor any path its
