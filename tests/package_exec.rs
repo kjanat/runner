@@ -110,6 +110,7 @@ if [ -n "$PACKAGE_EXEC_EXIT" ]; then exit "$PACKAGE_EXEC_EXIT"; fi
     fn command(&self, alias: bool, args: &[&str]) -> Command {
         let _ = std::fs::remove_file(self.path().join("executed"));
         let _ = std::fs::remove_file(self.path().join("executed.stage"));
+        let _ = std::fs::remove_file(self.path().join("executed.stage-env"));
         let binary = if alias {
             env!("CARGO_BIN_EXE_run")
         } else {
@@ -506,6 +507,7 @@ npm_config_registry = "https://npm.example.invalid/"
     );
     for args in [&["x", "tool"][..], &["x", "--runtime", "node", "tool"][..]] {
         assert_success(&fixture.run(false, args));
+        fixture.assert_stage("npm", "tool@latest");
         assert_eq!(
             std::fs::read_to_string(fixture.path().join("executed.stage-env")).unwrap(),
             "https://npm.example.invalid/\npreserved\n"
@@ -522,8 +524,8 @@ fn staged_pnpm_keeps_project_build_policy_without_its_workspace() {
     );
     fixture.file(
         "pnpm-workspace.yaml",
-        "packages: [members/*]\nallowBuilds:\n  tool: true\n  other: false\nminimumReleaseAge: \
-         1440\n",
+        "packages: [members/*]\nallowBuilds:\n  tool: true\n  other: false\nignoreScripts: \
+         true\nminimumReleaseAge: 1440\n",
     );
     assert_success(&fixture.run(false, &["x", "tool"]));
     let manifest: serde_json::Value = serde_json::from_slice(
@@ -540,6 +542,7 @@ fn staged_pnpm_keeps_project_build_policy_without_its_workspace() {
     let policy = &nodes[0];
     assert_eq!(policy["allowBuilds"]["tool"].as_bool(), Some(true));
     assert_eq!(policy["allowBuilds"]["other"].as_bool(), Some(false));
+    assert_eq!(policy["ignoreScripts"].as_bool(), Some(true));
     assert_eq!(policy["minimumReleaseAge"].as_i64(), Some(1440));
     let packages = policy["packages"].as_vec().unwrap();
     assert_eq!(packages.len(), 1);

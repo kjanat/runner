@@ -162,6 +162,7 @@ const PNPM_POLICY_KEYS: &[&str] = &[
     "ignoredBuiltDependencies",
     "neverBuiltDependencies",
     "strictDepBuilds",
+    "ignoreScripts",
     "minimumReleaseAge",
     "minimumReleaseAgeExclude",
     "minimumReleaseAgeStrict",
