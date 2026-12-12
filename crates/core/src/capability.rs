@@ -55,6 +55,8 @@ pub struct Capabilities {
     pub run_file: Option<RunFileCap>,
     /// Run the test runner.
     pub test: Option<TestCap>,
+    /// Native commands that do not run a project task or fetch a package.
+    pub commands: &'static [NativeCommandCap],
     /// Where installed executables live.
     pub bins: Option<BinsCap>,
     /// Install directories this provider materialises, relative to the scope.
@@ -101,6 +103,7 @@ impl Capabilities {
         exec: None,
         run_file: None,
         test: None,
+        commands: &[],
         bins: None,
         writes: &[],
         packages: None,
@@ -208,6 +211,15 @@ pub struct RunTaskCap {
     pub argv: Template,
     /// Task sources this provider dispatches.
     pub sources: &'static [ProviderId],
+}
+
+/// A provider's own command, used after project tasks and dependencies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NativeCommandCap {
+    /// The exact command name accepted by the run cascade.
+    pub name: &'static str,
+    /// The native command's argv, including any script-bypass flag.
+    pub argv: Template,
 }
 
 bitflags::bitflags! {

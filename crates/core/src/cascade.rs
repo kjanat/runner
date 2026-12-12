@@ -9,6 +9,8 @@ pub enum Cap {
     Exec,
     /// A test runner.
     Test,
+    /// One of the provider's named native commands.
+    Command,
 }
 
 /// What a rung needs to take a name.
@@ -75,6 +77,11 @@ pub static CASCADE: &[Rung] = &[
     Rung {
         name: "test",
         needs: Need::Cap(Cap::Test),
+        reach: Reach::Local,
+    },
+    Rung {
+        name: "command",
+        needs: Need::Cap(Cap::Command),
         reach: Reach::Local,
     },
     Rung {
