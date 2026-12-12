@@ -54,29 +54,43 @@ impl Observed {
             return Vec::new();
         };
         let token = ctx.spelling(first);
-        let policy = super::core::policy(&self.overrides, Some(&token));
-        super::core::ranked_in(ctx, &self.tree, &self.project, &policy, &token)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|(task, _)| group.iter().any(|member| std::ptr::eq(*member, *task)))
-            .collect()
+        let Ok(prepared) = super::core::prepare(ctx, &self.overrides, &token) else {
+            return Vec::new();
+        };
+        super::core::ranked_in(
+            ctx,
+            &prepared.tree,
+            &prepared.project,
+            &prepared.policy,
+            &token,
+        )
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(task, _)| group.iter().any(|member| std::ptr::eq(*member, *task)))
+        .collect()
     }
 
     /// The task of `group` that `runner run` selects under this invocation's
-    /// policy, `None` when it selects none of them.
+    /// policy and whether a task-specific source pin was applied. Returns
+    /// `None` when it selects none of them.
     pub(crate) fn winner<'a>(
         &self,
         ctx: &'a crate::types::ProjectContext,
         group: &[&'a crate::types::Task],
-    ) -> Option<&'a crate::types::Task> {
+    ) -> Option<(&'a crate::types::Task, bool)> {
         let token = ctx.spelling(group.first()?);
-        let policy = super::core::policy(&self.overrides, Some(&token));
-        let selected =
-            super::core::selected_in(ctx, &self.tree, &self.project, &policy, &token).ok()??;
+        let prepared = super::core::prepare(ctx, &self.overrides, &token).ok()?;
+        let selected = prepared.selected(ctx, &token).ok()??;
+        let task_source_pinned = prepared
+            .policy
+            .source
+            .as_ref()
+            .is_some_and(|choice| matches!(choice.from, Layer::ConfigFile(_)));
         group
             .iter()
             .copied()
             .find(|task| std::ptr::eq(*task, selected))
+            .map(|task| (task, task_source_pinned))
     }
 
     /// The package manager a lockfile in the invocation scope pins for `source`.

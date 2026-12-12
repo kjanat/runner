@@ -1146,7 +1146,7 @@ fn conflicts(
         .filter(|(_, group)| group.len() > 1)
         .filter_map(|((_, name), group)| {
             let observed = observed?;
-            let selected = observed.winner(ctx, &group)?;
+            let (selected, _) = observed.winner(ctx, &group)?;
             let ranked = observed.ranked(ctx, &group);
             let fqn_of = |task: &Task| super::labels::fqn(task);
             let reason = format!(

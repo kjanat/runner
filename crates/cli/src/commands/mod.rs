@@ -545,7 +545,7 @@ pub(crate) fn emit_collected_warnings(
 }
 
 /// Render a [`std::time::Duration`] as a compact, human-readable string for
-/// per-task chain timing: sub-second values as whole milliseconds (`342ms`),
+/// per-task timing: sub-second values as whole milliseconds (`342ms`),
 /// sub-minute values as seconds with one decimal (`1.2s`), and anything
 /// longer as minutes plus zero-padded seconds (`1m 04s`).
 pub(crate) fn format_duration(elapsed: std::time::Duration) -> String {
@@ -575,7 +575,7 @@ pub(crate) fn format_duration(elapsed: std::time::Duration) -> String {
     format!("{}.{}s", tenths / 10, tenths % 10)
 }
 
-/// One-line completion summary shared by every chain output mode, e.g.
+/// One-line completion summary shared by single tasks and every chain output mode, e.g.
 /// `finished in 1.2s (exit 0)`. Sequential and live (streaming) parallel
 /// output prepend the task name via [`emit_task_timing`]; grouped parallel
 /// output folds this summary into each task's block footer.
@@ -590,12 +590,12 @@ pub(crate) fn task_killed_summary(elapsed: std::time::Duration) -> String {
     format!("killed after {} (sibling failed)", format_duration(elapsed))
 }
 
-/// Whether `task`'s chain timing line is shown.
+/// Whether `task`'s timing line is shown.
 pub(crate) fn timing_enabled_for(overrides: &ResolutionOverrides, task: &str) -> bool {
     overrides.shows_timing_for(task)
 }
 
-/// Print a per-task timing line to stderr for the sequential and live
+/// Print a per-task timing line to stderr for single tasks, sequential and live
 /// (streaming) parallel paths, e.g. `· build finished in 1.2s (exit 0)`.
 /// Mirrors the dimmed `·` meta-line style used by the `--dry-run` trace and
 /// is suppressed by [`timing_enabled_for`]. Grouped parallel output instead folds
@@ -610,8 +610,10 @@ pub(crate) fn emit_task_timing(
     if !timing_enabled_for(overrides, task) {
         return;
     }
+    // The task inherits stderr and may leave its last line unterminated.
+    // Start runner's completion line separately from those task bytes.
     eprintln!(
-        "{} {} {}",
+        "\n{} {} {}",
         "·".dimmed(),
         name.bold(),
         task_timing_summary(elapsed, code).dimmed(),
