@@ -398,8 +398,9 @@ fn typo_explanation_preserves_visited_rungs() {
 #[cfg(unix)]
 #[test]
 fn run_alias_does_not_suggest_root_cli_commands() {
-    let project =
-        bun_project("alias-hints").executable("empty-path/bun", "#!/bin/sh\nprintf fallback-ran\n");
+    let project = bun_project("alias-hints")
+        .file("runner.toml", "download = true\n")
+        .executable("empty-path/bun", "#!/bin/sh\nprintf fallback-ran\n");
     let output = support::command(env!("CARGO_BIN_EXE_run"))
         .env("PATH", project.path().join("empty-path"))
         .args(["--dir", project.path().to_str().unwrap(), "doctro"])
@@ -419,6 +420,7 @@ fn run_alias_does_not_suggest_root_cli_commands() {
 #[test]
 fn explicit_run_and_why_do_not_use_root_command_hints() {
     let project = bun_project("explicit-task-hints")
+        .file("runner.toml", "download = true\n")
         .executable("empty-path/bun", "#!/bin/sh\nprintf fallback-ran\n");
     let output = run_in(&project, &["run", "doctro"]);
     assert!(

@@ -193,7 +193,7 @@ impl<T> Chosen<T> {
 #[schemars(deny_unknown_fields)]
 struct DownloadReport {
     value: crate::config::Download,
-    #[schemars(description = "Whether a layer set it; otherwise the interactive default applies.")]
+    #[schemars(description = "Whether a layer set it; otherwise network fallbacks are refused.")]
     explicit: bool,
 }
 
