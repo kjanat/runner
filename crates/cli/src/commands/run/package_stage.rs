@@ -51,7 +51,7 @@ pub(super) fn materialize(
     let stage = tempfile::tempdir().context("create isolated package directory")?;
     let dir = stage.path();
     configure_stage(prepared, dir, manager, name, version.unwrap_or("latest"))?;
-    install(dir, manager, spec, overrides.script_policy)?;
+    install(prepared, &plan, dir, manager, spec, overrides.script_policy)?;
     let path = declared_binary(&prepared.tree, dir, spec, name, version, bin)?;
     let dep = |_: &str| Ok(None);
     let mut runnable = runner_core::dependency_plan(&prepared.cascade(&dep, None), &path, args)
@@ -118,6 +118,25 @@ fn configure_stage(
     {
         package_json["packageManager"] = selection.into();
     }
+    if manager == "pnpm" {
+        if let Some(settings) = project_dirs()
+            .filter_map(|path| std::fs::read(path.join("package.json")).ok())
+            .filter_map(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+            .find_map(|manifest| manifest["pnpm"].as_object().cloned())
+        {
+            let settings: serde_json::Map<_, _> = settings
+                .into_iter()
+                .filter(|(key, _)| PNPM_POLICY_KEYS.contains(&key.as_str()))
+                .collect();
+            if !settings.is_empty() {
+                package_json["pnpm"] = settings.into();
+            }
+        }
+        let workspace = project_dirs()
+            .map(|path| path.join("pnpm-workspace.yaml"))
+            .find(|path| path.is_file());
+        write_pnpm_policy(workspace.as_deref(), dir)?;
+    }
     std::fs::write(dir.join("package.json"), package_json.to_string())?;
     if let Some(config) = project_dirs()
         .map(|dir| dir.join(".npmrc"))
@@ -128,11 +147,85 @@ fn configure_stage(
     Ok(())
 }
 
-fn install(dir: &Path, manager: &str, spec: &str, scripts: ScriptPolicy) -> Result<()> {
+// Copy authorization and policy, never workspace topology or package mappings.
+const PNPM_POLICY_KEYS: &[&str] = &[
+    "allowBuilds",
+    "onlyBuiltDependencies",
+    "ignoredBuiltDependencies",
+    "neverBuiltDependencies",
+    "strictDepBuilds",
+    "minimumReleaseAge",
+    "minimumReleaseAgeExclude",
+    "minimumReleaseAgeStrict",
+    "trustPolicy",
+    "trustPolicyExclude",
+    "trustPolicyIgnoreAfter",
+    "blockExoticSubdeps",
+];
+
+fn write_pnpm_policy(workspace: Option<&Path>, dir: &Path) -> Result<()> {
+    use yaml_rust2::{Yaml, YamlEmitter, YamlLoader, yaml::Hash};
+    let mut kept = Hash::new();
+    if let Some(workspace) = workspace {
+        let text = std::fs::read_to_string(workspace)?;
+        let documents = YamlLoader::load_from_str(&text)
+            .with_context(|| format!("could not read {}", workspace.display()))?;
+        if let Some(settings) = documents.first().and_then(Yaml::as_hash) {
+            kept.extend(
+                settings
+                    .iter()
+                    .filter(|(key, _)| {
+                        key.as_str()
+                            .is_some_and(|key| PNPM_POLICY_KEYS.contains(&key))
+                    })
+                    .map(|(key, value)| (key.clone(), value.clone())),
+            );
+        }
+    }
+    // Establish the stage as its own workspace, even when TMPDIR points
+    // inside the calling project. --ignore-workspace would skip policy too.
+    kept.insert(
+        Yaml::String("packages".into()),
+        Yaml::Array(vec![Yaml::String(".".into())]),
+    );
+    let mut yaml = String::new();
+    YamlEmitter::new(&mut yaml).dump(&Yaml::Hash(kept))?;
+    std::fs::write(dir.join("pnpm-workspace.yaml"), yaml)?;
+    Ok(())
+}
+
+fn install(
+    prepared: &Prepared,
+    plan: &Plan,
+    dir: &Path,
+    manager: &str,
+    spec: &str,
+    scripts: ScriptPolicy,
+) -> Result<()> {
     let program = runner_core::probe_with(manager, &[])
         .with_context(|| format!("{manager} was not found on PATH"))?;
     let mut install = std::process::Command::new(program);
-    install.current_dir(dir).arg("install");
+    install
+        .current_dir(dir)
+        .arg("install")
+        .envs(plan.env.iter().cloned());
+    // Node's exec template plans its runtime environment; npm is the
+    // separate tool doing this installation.
+    if plan.provider == Some(ProviderId::Node)
+        && let Some(npm) = prepared.policy.env.tool.get(&ProviderId::Npm)
+    {
+        for (key, value) in npm {
+            ensure!(
+                prepared.policy.trust != runner_core::TrustPolicy::Project
+                    || runner_core::env::project_may_set(key),
+                "project may not set installer environment variable {key}"
+            );
+            install.env(key, value);
+        }
+    }
+    for key in &plan.env_remove {
+        install.env_remove(key);
+    }
     match manager {
         "npm" => {
             install.args([
@@ -146,7 +239,7 @@ fn install(dir: &Path, manager: &str, spec: &str, scripts: ScriptPolicy) -> Resu
             install.arg("--no-save");
         }
         "pnpm" => {
-            install.args(["--ignore-workspace", "--lockfile=false"]);
+            install.arg("--lockfile=false");
         }
         _ => unreachable!(),
     }

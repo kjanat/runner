@@ -75,6 +75,9 @@ if [ "$1" = install ] && [ -n "$PACKAGE_EXEC_STAGE_BIN" ] &&
   printf '{{"name":"%s","version":"%s","bin":{{%s}}}}' "$package" "$version" "$bins" > "node_modules/$package/package.json"
   /bin/cp "$PACKAGE_EXEC_STAGE_BIN" "node_modules/$package/bin/tool"
   printf '%s\n%s\n' '{name}' "$package@$tag" > "$PACKAGE_EXEC_LOG.stage"
+  printf '%s\n%s\n' "$npm_config_registry" "$RUNNER_FIXTURE_PROJECT" > "$PACKAGE_EXEC_LOG.stage-env"
+  if [ -f pnpm-workspace.yaml ]; then /bin/cp pnpm-workspace.yaml "$PACKAGE_EXEC_LOG.stage-policy"; fi
+  /bin/cp package.json "$PACKAGE_EXEC_LOG.stage-manifest"
   exit 0
 fi
 if [ '{name}' = staged-package ]; then printf '%s' "$PWD" > "$PACKAGE_EXEC_LOG.cwd"; fi
@@ -477,6 +480,61 @@ fn a_selected_package_cannot_borrow_another_packages_binary() {
         fixture.assert_stage("npm", "missing-package@latest");
         assert!(!fixture.path().join("executed").exists());
     }
+}
+
+#[test]
+fn isolated_installer_inherits_project_and_package_manager_environment() {
+    let fixture = Fixture::new("npm");
+    fixture.file(
+        "runner.toml",
+        r#"
+[env]
+RUNNER_FIXTURE_PROJECT = "preserved"
+npm_config_registry = "https://project.example.invalid/"
+[tools.npm.env]
+npm_config_registry = "https://npm.example.invalid/"
+"#,
+    );
+    for args in [&["x", "tool"][..], &["x", "--runtime", "node", "tool"][..]] {
+        assert_success(&fixture.run(false, args));
+        assert_eq!(
+            std::fs::read_to_string(fixture.path().join("executed.stage-env")).unwrap(),
+            "https://npm.example.invalid/\npreserved\n"
+        );
+    }
+}
+
+#[test]
+fn staged_pnpm_keeps_project_build_policy_without_its_workspace() {
+    let fixture = Fixture::new("pnpm");
+    fixture.file(
+        "package.json",
+        r#"{"name":"fixture","packageManager":"pnpm@10.0.0","pnpm":{"onlyBuiltDependencies":["tool"],"overrides":{"tool":"0.0.0"}}}"#,
+    );
+    fixture.file(
+        "pnpm-workspace.yaml",
+        "packages: [members/*]\nallowBuilds:\n  tool: true\n  other: false\nminimumReleaseAge: \
+         1440\n",
+    );
+    assert_success(&fixture.run(false, &["x", "tool"]));
+    let manifest: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(fixture.path().join("executed.stage-manifest")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        manifest["pnpm"]["onlyBuiltDependencies"],
+        serde_json::json!(["tool"])
+    );
+    assert!(manifest["pnpm"].get("overrides").is_none());
+    let policy = std::fs::read_to_string(fixture.path().join("executed.stage-policy")).unwrap();
+    let nodes = yaml_rust2::YamlLoader::load_from_str(&policy).unwrap();
+    let policy = &nodes[0];
+    assert_eq!(policy["allowBuilds"]["tool"].as_bool(), Some(true));
+    assert_eq!(policy["allowBuilds"]["other"].as_bool(), Some(false));
+    assert_eq!(policy["minimumReleaseAge"].as_i64(), Some(1440));
+    let packages = policy["packages"].as_vec().unwrap();
+    assert_eq!(packages.len(), 1);
+    assert_eq!(packages[0].as_str(), Some("."));
 }
 
 #[test]
