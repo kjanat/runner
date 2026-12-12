@@ -541,10 +541,10 @@ run x --runtime bun prettier --write .
 run x --package typescript tsc --noEmit
 ```
 
-`x` selects the package executor directly, so a project task, file or host
-command with the same name cannot intercept it. An installed package runs
-the binary its own manifest declares; otherwise the selected executor may
-fetch it. Calling `x` authorizes that fetch without an extra flag. An explicit
+`x` selects the package executor directly, skipping runner's project-task
+and file lookup. An installed package runs the binary its own manifest
+declares; otherwise the selected package manager handles the fetch and
+binary lookup. Calling `x` authorizes that fetch without an extra flag. An explicit
 `--no-download`, `RUNNER_DOWNLOAD=false` or `download = false` still refuses a
 fetch, and `download = "ask"` asks on a terminal.
 
@@ -565,9 +565,9 @@ To run a project task literally named `x`, use `runner run x` or `run -- x`.
 
 ### Package selection
 
-A bare binary name resolves through whichever package won the shared
-`node_modules/.bin` link. `--package` names the package instead, and the task
-token names one of the binaries its manifest declares:
+With `x`, a bare name is a package name, not a lookup in the shared
+`node_modules/.bin` directory. To run a binary with a different name from
+its package, use `--package` and name a binary the manifest declares:
 
 ```sh
 run x --package typescript tsc -v     # typescript's own bin/tsc, never another package's tsc
@@ -872,14 +872,15 @@ path.
 
 ### Make targets
 
-Make discovery uses GNU make's expanded database, so targets created by
-`$(eval ...)`, variable expansion and included files are listed and runnable.
-It follows GNU make's file priority: `GNUmakefile`, `makefile`, then `Makefile`.
-The query stops before recipes or included-file regeneration can run. GNU
-make still evaluates parse-time functions such as `$(shell ...)` and
-`$(file ...)`; discovery therefore evaluates the Makefile as code. If make
-is unavailable, runner reads literal targets from the source; a failed query
-also falls back to those targets and reports a warning.
+By default, Make discovery reads literal targets without running Make. It
+uses GNU make's priority: `GNUmakefile`, `makefile`, then `Makefile`.
+
+For a project you trust, set `RUNNER_MAKE_EVALUATE=1` in the invoking
+environment to include targets from `$(eval ...)`, variable expansion and
+included files. GNU make then evaluates parse-time functions; the query
+stops before recipes or included-file regeneration. Literal targets remain
+discoverable because a goal or variable assignment can enable them at run
+time. If the query fails, runner keeps the literal targets and warns.
 
 ## Features
 

@@ -377,7 +377,22 @@ fn eval_generated_make_tasks_are_listed_and_run_instead_of_package_exec() {
         "define target\n.PHONY: hello-$1\nhello-$1:\n\t@echo hello $1; :\nendef\n$(eval $(call \
          target,world))\nplain:\n\t@echo plain\n-include $(OBJECTS:.o=.d)\n",
     );
-    let listed = fixture.command(&["list"]).output().unwrap();
+    let literal = fixture
+        .command(&["list"])
+        .env_remove("RUNNER_MAKE_EVALUATE")
+        .output()
+        .unwrap();
+    assert!(literal.status.success());
+    let literal = String::from_utf8_lossy(&literal.stdout);
+    assert!(
+        literal.contains("plain") && !literal.contains("hello-world"),
+        "{literal}"
+    );
+    let listed = fixture
+        .command(&["list"])
+        .env("RUNNER_MAKE_EVALUATE", "1")
+        .output()
+        .unwrap();
     let stdout = String::from_utf8_lossy(&listed.stdout);
     assert!(listed.status.success(), "{stdout}");
     assert!(
@@ -390,6 +405,7 @@ fn eval_generated_make_tasks_are_listed_and_run_instead_of_package_exec() {
     );
     for selected in [false, true] {
         let mut command = fixture.command(&["run", "hello-world"]);
+        command.env("RUNNER_MAKE_EVALUATE", "1");
         if selected {
             command.env("RUNNER_RUNNER", "make");
         }
@@ -400,6 +416,28 @@ fn eval_generated_make_tasks_are_listed_and_run_instead_of_package_exec() {
             String::from_utf8_lossy(&output.stderr)
         );
         assert!(String::from_utf8_lossy(&output.stdout).contains("hello world"));
+        fixture.assert_not_executed();
+    }
+    fixture.file(
+        "Makefile",
+        "ifeq ($(MAKECMDGOALS),deploy)\ndeploy:\n\t@echo deploy-ready; :\nendif\nifeq \
+         ($(MODE),release)\nrelease:\n\t@echo release-ready; :\nendif\n",
+    );
+    for (args, expected) in [
+        (&["run", "deploy"][..], "deploy-ready"),
+        (&["run", "release", "MODE=release"][..], "release-ready"),
+    ] {
+        let output = fixture
+            .command(args)
+            .env("RUNNER_MAKE_EVALUATE", "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains(expected));
         fixture.assert_not_executed();
     }
 }

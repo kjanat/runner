@@ -11,6 +11,7 @@ use super::files;
 
 /// Configuration filenames in lookup order.
 pub const FILENAMES: &[&str] = &["GNUmakefile", "makefile", "Makefile"];
+const EVALUATE_MAKEFILE_ENV: &str = "RUNNER_MAKE_EVALUATE";
 const SPECIAL_TARGETS: &[&str] = &[
     ".PHONY",
     ".SUFFIXES",
@@ -47,7 +48,7 @@ struct MakeTasks {
 /// The final makefile deliberately stops parsing, before make can remake an
 /// included makefile or run any goal (including recursive `+` recipes). Make
 /// still evaluates parse-time functions such as `$(shell ...)` and `$(file ...)`.
-fn extract_tasks(dir: &Path) -> anyhow::Result<MakeTasks> {
+fn extract_tasks(dir: &Path, evaluate: bool) -> anyhow::Result<MakeTasks> {
     let Some(path) = files::find_first(dir, FILENAMES) else {
         return Ok(MakeTasks {
             tasks: vec![],
@@ -57,7 +58,9 @@ fn extract_tasks(dir: &Path) -> anyhow::Result<MakeTasks> {
     let content = std::fs::read_to_string(&path)
         .with_context(|| format!("failed to read {}", path.display()))?;
     let source = extract_tasks_from_source(&content);
-    let program = runner_core::probe_with("make", &[]);
+    let program = evaluate
+        .then(|| runner_core::probe_with("make", &[]))
+        .flatten();
     Ok(expanded_tasks(dir, &path, source, program.as_deref()))
 }
 
@@ -75,10 +78,12 @@ fn expanded_tasks(
     };
     match query_database(dir, path, program) {
         Ok(mut names) => {
-            let mut tasks: Vec<_> = source
-                .into_iter()
-                .filter(|(name, _)| names.remove(name))
-                .collect();
+            // This query has no requested goals or command-line variable assignments.
+            // A missing literal target may be enabled only for the actual invocation.
+            let mut tasks = source;
+            for (name, _) in &tasks {
+                names.remove(name);
+            }
             let mut generated: Vec<_> = names.into_iter().collect();
             generated.sort_unstable();
             tasks.extend(generated.into_iter().map(|name| (name, None)));
@@ -178,6 +183,10 @@ fn extract_tasks_from_source(content: &str) -> Vec<(String, Option<String>)> {
     let mut last_doc: Option<String> = None;
     let mut defines = 0_usize;
     for line in content.lines() {
+        if line.starts_with('\t') {
+            last_doc = None;
+            continue;
+        }
         let word = line.split_whitespace().next().unwrap_or_default();
         if word == "define" {
             defines += 1;
@@ -194,7 +203,7 @@ fn extract_tasks_from_source(content: &str) -> Vec<(String, Option<String>)> {
             last_doc = Some(comment.trim().to_string());
             continue;
         }
-        if line.starts_with('\t') || line.starts_with(' ') || line.starts_with('#') {
+        if line.starts_with(' ') || line.starts_with('#') {
             last_doc = None;
             continue;
         }
@@ -212,10 +221,7 @@ fn extract_tasks_from_source(content: &str) -> Vec<(String, Option<String>)> {
             last_doc = None;
             continue;
         }
-        let names: Vec<&str> = target
-            .split_whitespace()
-            .filter(|name| visible_target(name))
-            .collect();
+        let names = literal_names(target);
         if !names.is_empty() {
             let inline_doc = after
                 .find("##")
@@ -245,29 +251,56 @@ fn visible_target(name: &str) -> bool {
         && !is_suffix_rule(name)
 }
 
-/// The first rule separator outside a variable reference or comment.
-fn rule_colon(line: &str) -> Option<usize> {
+/// Characters outside variable references and backslash escapes.
+fn outer_chars(line: &str) -> impl Iterator<Item = (usize, char)> {
     let mut closing = Vec::new();
     let mut chars = line.char_indices().peekable();
-    while let Some((index, character)) = chars.next() {
-        if character == '\\' {
-            chars.next();
-        } else if character == '$' {
-            if let Some(&(_, opener @ ('(' | '{'))) = chars.peek() {
-                closing.push(if opener == '(' { ')' } else { '}' });
+    std::iter::from_fn(move || {
+        while let Some((index, character)) = chars.next() {
+            if character == '\\' {
                 chars.next();
+            } else if character == '$' {
+                if let Some(&(_, opener @ ('(' | '{'))) = chars.peek() {
+                    closing.push(if opener == '(' { ')' } else { '}' });
+                    chars.next();
+                }
+            } else if closing.last() == Some(&character) {
+                closing.pop();
+            } else if closing.is_empty() {
+                return Some((index, character));
             }
-        } else if closing.last() == Some(&character) {
-            closing.pop();
-        } else if closing.is_empty() {
-            match character {
-                ':' => return Some(index),
-                '#' | '=' => return None,
-                _ => {}
-            }
+        }
+        None
+    })
+}
+
+/// The first rule separator outside a variable reference or comment.
+fn rule_colon(line: &str) -> Option<usize> {
+    for (index, character) in outer_chars(line) {
+        match character {
+            ':' => return Some(index),
+            '#' | '=' => return None,
+            _ => {}
         }
     }
     None
+}
+
+fn literal_names(target: &str) -> Vec<&str> {
+    let mut start = 0;
+    let mut names = Vec::new();
+    for (at, ch) in outer_chars(target).filter(|(_, ch)| ch.is_whitespace()) {
+        let name = &target[start..at];
+        if visible_target(name) {
+            names.push(name);
+        }
+        start = at + ch.len_utf8();
+    }
+    let last = &target[start..];
+    if visible_target(last) {
+        names.push(last);
+    }
+    names
 }
 
 fn is_suffix_rule(target: &str) -> bool {
@@ -310,7 +343,9 @@ pub fn tasks(
     tree: &runner_core::Tree,
 ) -> Result<runner_core::Extracted, runner_core::Warning> {
     let root = runner_core::plan::scope_dir(tree, &present.scope);
-    let extracted = extract_tasks(&root)
+    // A setting inside the project would let the Makefile author grant trust.
+    let evaluate = std::env::var_os(EVALUATE_MAKEFILE_ENV).as_deref() == Some("1".as_ref());
+    let extracted = extract_tasks(&root, evaluate)
         .map_err(|e| runner_core::Warning::about(present.provider, format!("{e:#}")))?;
     let mut result: runner_core::Extracted = extracted
         .tasks
@@ -355,6 +390,33 @@ mod tests {
         );
         assert_eq!(rule_colon("$(NAMES:old=new): deps"), Some(16));
         assert_eq!(rule_colon("${NAMES:old=new}: deps"), Some(16));
+        assert_eq!(
+            literal_names("literal $(if $(x),generated) another"),
+            ["literal", "another"]
+        );
+    }
+
+    #[test]
+    fn recipe_lines_do_not_change_define_depth() {
+        let source = "define outer\n\tendef\ndefine nested\n\tdefine ignored\nendef\nendef\n## \
+                      Build\nbuild:\n";
+        assert_eq!(
+            extract_tasks_from_source(source),
+            [("build".into(), Some("Build".into()))]
+        );
+    }
+
+    #[test]
+    fn default_discovery_does_not_evaluate_makefiles() {
+        let dir = TempDir::new("make-literal-only");
+        fs::write(
+            dir.path().join("Makefile"),
+            "plain:\n$(error discovery must not evaluate this)\n",
+        )
+        .unwrap();
+        let tasks = extract_tasks(dir.path(), false).unwrap();
+        assert_eq!(tasks.tasks, [("plain".into(), None)]);
+        assert!(tasks.degraded.is_none());
     }
 
     #[test]
@@ -391,6 +453,7 @@ mod tests {
         assert_eq!(
             tasks.tasks,
             [
+                ("inactive".into(), None),
                 ("plain".into(), Some("Plain task".into())),
                 ("builtin-yes".into(), None),
                 ("hello-world".into(), None),
@@ -479,7 +542,7 @@ mod tests {
         ] {
             fs::write(dir.path().join(name), format!("{task}:\n")).unwrap();
         }
-        let tasks = extract_tasks(dir.path()).unwrap();
+        let tasks = extract_tasks(dir.path(), false).unwrap();
         assert_eq!(tasks.tasks, [("gnu".into(), None)]);
     }
     #[test]
