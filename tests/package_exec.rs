@@ -71,9 +71,18 @@ if [ "$1" = install ] && [ -n "$PACKAGE_EXEC_STAGE_BIN" ] &&
   case "$tag" in latest|1) version=1.0.0 ;; 2) version=2.0.0 ;; *) version="$tag" ;; esac
   bins='"tool":"bin/tool","widget":"bin/tool","local-tool":"bin/tool"'
   case "$package@$tag" in missing-package@*|local-tool@3.0.0) bins='"other":"bin/tool"' ;; esac
-  /bin/mkdir -p "node_modules/$package/bin"
-  printf '{{"name":"%s","version":"%s","bin":{{%s}}}}' "$package" "$version" "$bins" > "node_modules/$package/package.json"
-  /bin/cp "$PACKAGE_EXEC_STAGE_BIN" "node_modules/$package/bin/tool"
+  modules=node_modules
+  if [ '{name}' = pnpm ] && [ -f .npmrc ]; then
+    while IFS= read -r setting; do
+      case "$setting" in modules-dir=*) modules=${{setting#*=}} ;; esac
+    done < .npmrc
+    for arg in "$@"; do
+      case "$arg" in --config.modules-dir=*) modules=${{arg#*=}} ;; esac
+    done
+  fi
+  /bin/mkdir -p "$modules/$package/bin"
+  printf '{{"name":"%s","version":"%s","bin":{{%s}}}}' "$package" "$version" "$bins" > "$modules/$package/package.json"
+  /bin/cp "$PACKAGE_EXEC_STAGE_BIN" "$modules/$package/bin/tool"
   printf '%s\n%s\n' '{name}' "$package@$tag" > "$PACKAGE_EXEC_LOG.stage"
   printf '%s\n%s\n' "$npm_config_registry" "$RUNNER_FIXTURE_PROJECT" > "$PACKAGE_EXEC_LOG.stage-env"
   if [ -f pnpm-workspace.yaml ]; then /bin/cp pnpm-workspace.yaml "$PACKAGE_EXEC_LOG.stage-policy"; fi
@@ -535,6 +544,31 @@ fn staged_pnpm_keeps_project_build_policy_without_its_workspace() {
     let packages = policy["packages"].as_vec().unwrap();
     assert_eq!(packages.len(), 1);
     assert_eq!(packages[0].as_str(), Some("."));
+}
+
+#[test]
+fn staged_bun_keeps_project_build_approvals() {
+    let fixture = Fixture::new("bun");
+    fixture.file(
+        "package.json",
+        r#"{"name":"fixture","packageManager":"bun@1.3.14","trustedDependencies":["tool"],"scripts":{"postinstall":"exit 97"}}"#,
+    );
+    assert_success(&fixture.run(false, &["x", "tool"]));
+    let manifest: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(fixture.path().join("executed.stage-manifest")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(manifest["trustedDependencies"], serde_json::json!(["tool"]));
+    assert!(manifest.get("scripts").is_none());
+}
+
+#[test]
+fn staged_pnpm_overrides_the_project_modules_directory() {
+    let fixture = Fixture::new("pnpm");
+    fixture.file(".npmrc", "modules-dir=custom_modules\n");
+    assert_success(&fixture.run(false, &["x", "tool"]));
+    fixture.assert_stage("pnpm", "tool@latest");
+    assert_eq!(fixture.audit(), ["staged-package"]);
 }
 
 #[test]

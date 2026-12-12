@@ -118,7 +118,15 @@ fn configure_stage(
     {
         package_json["packageManager"] = selection.into();
     }
-    if manager == "pnpm" {
+    if manager == "bun" {
+        if let Some(allowed) = project_dirs()
+            .filter_map(|dir| std::fs::read(dir.join("package.json")).ok())
+            .filter_map(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+            .find_map(|manifest| manifest.get("trustedDependencies").cloned())
+        {
+            package_json["trustedDependencies"] = allowed;
+        }
+    } else if manager == "pnpm" {
         if let Some(settings) = project_dirs()
             .filter_map(|path| std::fs::read(path.join("package.json")).ok())
             .filter_map(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
@@ -239,7 +247,9 @@ fn install(
             install.arg("--no-save");
         }
         "pnpm" => {
-            install.arg("--lockfile=false");
+            // The staged binary lookup and PATH both use this directory,
+            // even if the project's npmrc configures a different one.
+            install.args(["--lockfile=false", "--config.modules-dir=node_modules"]);
         }
         _ => unreachable!(),
     }
