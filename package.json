@@ -23,17 +23,17 @@
 	},
 	"packageManager": "bun@1.4.5",
 	"volta": {
-		"node": "26.13.1",
+		"node": "26.15.0",
 		"npm": "12.2.3"
 	},
 	"catalog": {
 		"@biomejs/biome": "^2.5",
 		"@types/bun": "^1.4",
 		"@types/node": ">=22.18.0",
-		"runner-run": "npm:runner-run@^0.27",
+		"runner-run": "npm:runner-run@^0.28.0",
 		"typescript": "^7",
 		"wrangler": "^4",
-		"@kjanat/fmt": "^0.60.6",
-		"@kprint/kprint": "^0.60.6"
+		"@kjanat/fmt": "^0.66.0",
+		"@kprint/kprint": "^0.66.0"
 	}
 }
