@@ -9,7 +9,7 @@ use std::time::Instant;
 use anyhow::{Result, anyhow, bail};
 use runner_core::{Op, Reach};
 
-use super::{core, dispatch, local_dep, runtime};
+use super::{core, dispatch, local_dep, package_stage, runtime};
 use crate::commands;
 use crate::provider::Named;
 use crate::resolver::ResolutionOverrides;
@@ -33,12 +33,16 @@ pub(crate) fn run(
     }
     let overrides = &overrides;
     commands::print_warnings(ctx, overrides, None);
-    let plan = plan(ctx, overrides, name, args)?;
+    let (plan, prepared) = plan(ctx, overrides, name, args)?;
 
     if plan.reach == Reach::Network {
         commands::authorize_fetch(overrides, &commands::running(&plan.argv))?;
     }
     commands::print_core_warnings(&plan.warnings, overrides, None);
+    let package = overrides.package.as_deref().unwrap_or(name);
+    let bin = overrides.package.as_ref().map(|_| name);
+    let (plan, _stage) =
+        package_stage::materialize(&prepared, overrides, plan, package, bin, args)?;
     let dispatch::Dispatch::Spawn(mut spawn) =
         dispatch::spawn_plan(&ctx.root, overrides, name, args, plan)?
     else {
@@ -65,7 +69,7 @@ fn plan(
     overrides: &ResolutionOverrides,
     name: &str,
     args: &[String],
-) -> Result<runner_core::Plan> {
+) -> Result<(runner_core::Plan, core::Prepared)> {
     let mut prepared = prepare(ctx, overrides)?;
     admit_fallback_executor(&mut prepared, name, overrides.package.is_some());
     let decision = prepared.decision_for(None);
@@ -97,11 +101,19 @@ fn plan(
     };
     if let Some(local) = local {
         commands::print_explain(overrides, &format!("resolved: {}", local.describe));
-        Ok(local.plan)
+        Ok((local.plan, prepared))
     } else {
         if let Some(bin) = bin
             && runtime::replaces_exec(resolved_pm)
-            && let Some(shadow) = local_dep::foreign_project_bin(ctx, package, bin)?
+            && prepared
+                .policy
+                .runtime
+                .as_ref()
+                .map(|choice| choice.id)
+                .or(resolved_pm)
+                .and_then(package_stage::installer_for)
+                .is_none()
+            && let Some(shadow) = dispatch::project_bin(ctx, bin)
         {
             bail!(
                 "{package} is not installed, and `{bin}` at {} belongs to another package; \
@@ -129,7 +141,7 @@ fn plan(
             bin,
             args,
         });
-        runner_core::plan_with(
+        let plan = runner_core::plan_with(
             &prepared.tree,
             &prepared.project,
             &prepared.policy,
@@ -143,7 +155,8 @@ fn plan(
                 present.provider.label()
             ),
             other => dispatch::refusal_error(ctx, name, &other),
-        })
+        })?;
+        Ok((plan, prepared))
     }
 }
 

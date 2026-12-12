@@ -40,7 +40,7 @@ fn installed(ctx: &ProjectContext, name: &str) -> Result<Option<(ProviderId, Ins
 }
 
 /// A plain package name, or the name and optional version in a package spec.
-fn package_spec(spec: &str) -> (&str, Option<&str>) {
+pub(super) fn package_spec(spec: &str) -> (&str, Option<&str>) {
     spec.rfind('@')
         .filter(|&at| at > 0)
         .map_or((spec, None), |at| (&spec[..at], Some(&spec[at + 1..])))
@@ -72,29 +72,6 @@ fn installed_spec(ctx: &ProjectContext, spec: &str) -> Result<Option<(ProviderId
         }
     }
     Ok(Some((provider, package)))
-}
-
-/// A project binary is foreign only if the selected package does not own it.
-/// This lets a versioned package fetch replace its own installed binary while
-/// retaining protection against a different package's same-named executable.
-pub(super) fn foreign_project_bin(
-    ctx: &ProjectContext,
-    package: &str,
-    bin: &str,
-) -> Result<Option<PathBuf>> {
-    let Some(shadow) = super::dispatch::project_bin(ctx, bin) else {
-        return Ok(None);
-    };
-    let (name, _) = package_spec(package);
-    if let Some((_, installed)) = installed(ctx, name)?
-        && let Some(owned) = installed.bins.iter().find(|owned| owned.name == bin)
-        && let BinRuns::File(path) = &owned.runs
-        && let (Ok(owned), Ok(shadow)) = (path.canonicalize(), shadow.canonicalize())
-        && owned == shadow
-    {
-        return Ok(None);
-    }
-    Ok(Some(shadow))
 }
 
 /// How an installed package's own binary runs.
@@ -219,7 +196,7 @@ fn plan_installed(
 
 /// The binary to run for a token naming the package itself: its only one,
 /// or the one named after it.
-fn default_bin<'a>(token: &str, package: &'a Installed) -> Result<&'a InstalledBin> {
+pub(super) fn default_bin<'a>(token: &str, package: &'a Installed) -> Result<&'a InstalledBin> {
     if let [only] = package.bins.as_slice() {
         return Ok(only);
     }
@@ -243,7 +220,11 @@ fn default_bin<'a>(token: &str, package: &'a Installed) -> Result<&'a InstalledB
 }
 
 /// The binary `package` declares under the name `bin`.
-fn named_bin<'a>(package: &str, bin: &str, installed: &'a Installed) -> Result<&'a InstalledBin> {
+pub(super) fn named_bin<'a>(
+    package: &str,
+    bin: &str,
+    installed: &'a Installed,
+) -> Result<&'a InstalledBin> {
     if let Some(found) = installed.bins.iter().find(|found| found.name == bin) {
         return Ok(found);
     }

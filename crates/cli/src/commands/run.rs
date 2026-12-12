@@ -29,6 +29,7 @@ pub(crate) mod decision;
 mod dispatch;
 mod local_dep;
 pub(crate) mod package_exec;
+mod package_stage;
 mod qualify;
 mod runtime;
 
@@ -118,16 +119,16 @@ pub(crate) fn dispatch_task_piped(
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
-            spawn
-                .spawn()
-                .map(|child| PipedDispatch::Child(child, spawn.task_key.clone()))
+            spawn.spawn().map(|child| {
+                PipedDispatch::Child(child, spawn.task_key.clone(), spawn.stage.take())
+            })
         }
         dispatch::Dispatch::Builtin(name) => Ok(PipedDispatch::Builtin(name)),
     }
 }
 
 pub(crate) enum PipedDispatch {
-    Child(std::process::Child, String),
+    Child(std::process::Child, String, Option<tempfile::TempDir>),
     Builtin(String),
 }
 

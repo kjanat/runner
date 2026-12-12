@@ -24,6 +24,7 @@ impl Fixture {
         ] {
             fixture.executable(&format!("bin/{program}"), program, version);
         }
+        fixture.executable("stage-bin", "staged-package", "1.0.0");
         let version = match pm {
             "bun" => "1.3.14",
             "pnpm" => "10.0.0",
@@ -59,6 +60,24 @@ impl Fixture {
             &format!(
                 r#"#!/bin/sh
 if [ "$1" = --version ]; then printf '%s\n' '{version}'; exit 0; fi
+if [ "$1" = install ] && [ -n "$PACKAGE_EXEC_STAGE_BIN" ] &&
+   {{ [ '{name}' = npm ] || [ '{name}' = bun ] || [ '{name}' = pnpm ]; }}; then
+  [ "$PWD" != "${{PACKAGE_EXEC_LOG%/*}}" ] || exit 98
+  IFS= read -r request < package.json || :
+  data=${{request#*'"dependencies":{{"'}}
+  package=${{data%%'"'*}}
+  data=${{data#*'":"'}}
+  tag=${{data%%'"'*}}
+  case "$tag" in latest|1) version=1.0.0 ;; 2) version=2.0.0 ;; *) version="$tag" ;; esac
+  bins='"tool":"bin/tool","widget":"bin/tool","local-tool":"bin/tool"'
+  case "$package@$tag" in missing-package@*|local-tool@3.0.0) bins='"other":"bin/tool"' ;; esac
+  /bin/mkdir -p "node_modules/$package/bin"
+  printf '{{"name":"%s","version":"%s","bin":{{%s}}}}' "$package" "$version" "$bins" > "node_modules/$package/package.json"
+  /bin/cp "$PACKAGE_EXEC_STAGE_BIN" "node_modules/$package/bin/tool"
+  printf '%s\n%s\n' '{name}' "$package@$tag" > "$PACKAGE_EXEC_LOG.stage"
+  exit 0
+fi
+if [ '{name}' = staged-package ]; then printf '%s' "$PWD" > "$PACKAGE_EXEC_LOG.cwd"; fi
 printf '%s\0' '{name}' "$@" >> "$PACKAGE_EXEC_LOG"
 if [ -n "$PACKAGE_EXEC_TASK_ENV" ]; then
   printf 'child:%s\n' "$PACKAGE_EXEC_TASK_ENV"
@@ -78,6 +97,7 @@ if [ -n "$PACKAGE_EXEC_EXIT" ]; then exit "$PACKAGE_EXEC_EXIT"; fi
 
     fn command(&self, alias: bool, args: &[&str]) -> Command {
         let _ = std::fs::remove_file(self.path().join("executed"));
+        let _ = std::fs::remove_file(self.path().join("executed.stage"));
         let binary = if alias {
             env!("CARGO_BIN_EXE_run")
         } else {
@@ -89,6 +109,7 @@ if [ -n "$PACKAGE_EXEC_EXIT" ]; then exit "$PACKAGE_EXEC_EXIT"; fi
             .env("PATH", self.path().join("bin"))
             .env("HOME", self.path())
             .env("PACKAGE_EXEC_LOG", self.path().join("executed"))
+            .env("PACKAGE_EXEC_STAGE_BIN", self.path().join("stage-bin"))
             .current_dir(self.path())
             .stdin(Stdio::null())
             .args(args);
@@ -109,8 +130,19 @@ if [ -n "$PACKAGE_EXEC_EXIT" ]; then exit "$PACKAGE_EXEC_EXIT"; fi
             .collect()
     }
 
+    fn assert_stage(&self, manager: &str, spec: &str) {
+        assert_eq!(
+            std::fs::read_to_string(self.path().join("executed.stage")).unwrap(),
+            format!("{manager}\n{spec}\n")
+        );
+    }
+
     fn assert_not_executed(&self) {
         assert!(!self.path().join("executed").exists(), "a child executed");
+        assert!(
+            !self.path().join("executed.stage").exists(),
+            "an installer executed"
+        );
     }
 }
 
@@ -125,13 +157,8 @@ fn assert_success(output: &Output) {
 }
 
 #[test]
-fn x_uses_each_package_managers_download_command_by_default() {
-    for (pm, prefix) in [
-        ("npm", vec!["npx"]),
-        ("bun", vec!["bun", "x"]),
-        ("pnpm", vec!["pnpm", "dlx"]),
-        ("yarn", vec!["yarn", "dlx"]),
-    ] {
+fn x_fetches_with_the_selected_manager_and_runs_its_declared_binary() {
+    for pm in ["npm", "bun", "pnpm"] {
         let fixture = Fixture::new(pm);
         for alias in [false, true] {
             let output = fixture.run(
@@ -139,11 +166,16 @@ fn x_uses_each_package_managers_download_command_by_default() {
                 &["x", "@scope/tool@1.2.3", "--flag", "two words", ""],
             );
             assert_success(&output);
-            let mut expected = prefix.clone();
-            expected.extend(["@scope/tool@1.2.3", "--flag", "two words", ""]);
-            assert_eq!(fixture.audit(), expected, "pm={pm}, alias={alias}");
+            fixture.assert_stage(pm, "@scope/tool@1.2.3");
+            assert_eq!(
+                fixture.audit(),
+                ["staged-package", "--flag", "two words", ""]
+            );
         }
     }
+    let fixture = Fixture::new("yarn");
+    assert_success(&fixture.run(false, &["x", "tool", "--flag"]));
+    assert_eq!(fixture.audit(), ["yarn", "dlx", "tool", "--flag"]);
 }
 
 #[test]
@@ -152,37 +184,15 @@ fn x_defaults_to_an_available_executor_outside_a_project() {
     std::fs::remove_file(fixture.path().join("package.json")).unwrap();
     for alias in [false, true] {
         assert_success(&fixture.run(alias, &["x", "tool"]));
-        assert_eq!(fixture.audit(), ["npx", "tool"]);
+        fixture.assert_stage("npm", "tool@latest");
+        assert_eq!(fixture.audit(), ["staged-package"]);
     }
 }
 
 #[test]
 fn package_selectors_work_before_and_after_x_and_keep_the_binary_separate() {
     let package = "@scope/toolkit@2.3.4";
-    for (pm, expected) in [
-        (
-            "npm",
-            vec!["npx", "--package", package, "--", "widget", "--check"],
-        ),
-        (
-            "bun",
-            vec!["bun", "x", "--package", package, "widget", "--check"],
-        ),
-        (
-            "pnpm",
-            vec![
-                "pnpm",
-                "--package=@scope/toolkit@2.3.4",
-                "dlx",
-                "widget",
-                "--check",
-            ],
-        ),
-        (
-            "yarn",
-            vec!["yarn", "dlx", "--package", package, "widget", "--check"],
-        ),
-    ] {
+    for pm in ["npm", "bun", "pnpm", "yarn"] {
         let fixture = Fixture::new(pm);
         for alias in [false, true] {
             for args in [
@@ -190,11 +200,15 @@ fn package_selectors_work_before_and_after_x_and_keep_the_binary_separate() {
                 vec!["x", "--package", package, "widget", "--check"],
             ] {
                 assert_success(&fixture.run(alias, &args));
-                assert_eq!(
-                    fixture.audit(),
-                    expected,
-                    "pm={pm}, alias={alias}, {args:?}"
-                );
+                if pm == "yarn" {
+                    assert_eq!(
+                        fixture.audit(),
+                        ["yarn", "dlx", "--package", package, "widget", "--check"]
+                    );
+                } else {
+                    fixture.assert_stage(pm, package);
+                    assert_eq!(fixture.audit(), ["staged-package", "--check"]);
+                }
             }
         }
     }
@@ -205,7 +219,8 @@ fn x_honors_a_runtime_override_for_packages_and_selected_binaries() {
     let fixture = Fixture::new("npm");
     for alias in [false, true] {
         assert_success(&fixture.run(alias, &["x", "--runtime", "bun", "tool@1", "--check"]));
-        assert_eq!(fixture.audit(), ["bun", "x", "--bun", "tool@1", "--check"]);
+        fixture.assert_stage("bun", "tool@1");
+        assert_eq!(fixture.audit(), ["staged-package", "--check"]);
         assert_success(&fixture.run(
             alias,
             &[
@@ -218,18 +233,8 @@ fn x_honors_a_runtime_override_for_packages_and_selected_binaries() {
                 "--check",
             ],
         ));
-        assert_eq!(
-            fixture.audit(),
-            [
-                "bun",
-                "x",
-                "--bun",
-                "--package",
-                "toolkit@1",
-                "widget",
-                "--check"
-            ]
-        );
+        fixture.assert_stage("bun", "toolkit@1");
+        assert_eq!(fixture.audit(), ["staged-package", "--check"]);
     }
 }
 
@@ -242,7 +247,8 @@ fn global_flags_before_the_package_are_parsed_and_later_flags_are_forwarded() {
             vec!["x", "--pm", "bun", "tool"],
         ] {
             assert_success(&fixture.run(alias, &args));
-            assert_eq!(fixture.audit(), ["bun", "x", "tool"]);
+            fixture.assert_stage("bun", "tool@latest");
+            assert_eq!(fixture.audit(), ["staged-package"]);
         }
         let args = [
             "x",
@@ -256,8 +262,9 @@ fn global_flags_before_the_package_are_parsed_and_later_flags_are_forwarded() {
             "--help",
         ];
         assert_success(&fixture.run(alias, &args));
-        let mut expected = vec!["npx"];
-        expected.extend(&args[1..]);
+        fixture.assert_stage("npm", "tool@latest");
+        let mut expected = vec!["staged-package"];
+        expected.extend(&args[2..]);
         assert_eq!(fixture.audit(), expected);
     }
 }
@@ -346,7 +353,8 @@ pm = "bun"
     for alias in [false, true] {
         let output = fixture.run(alias, &["x", "tool", "--flag"]);
         assert_success(&output);
-        assert_eq!(fixture.audit(), ["npx", "tool", "--flag"]);
+        fixture.assert_stage("npm", "tool@latest");
+        assert_eq!(fixture.audit(), ["staged-package", "--flag"]);
         assert_eq!(output.stdout, b"child:project\n");
     }
 }
@@ -368,7 +376,8 @@ fn an_installed_package_runs_its_own_binary_without_downloads() {
         assert_success(&fixture.run(alias, &["x", "--no-download", "local-tool", "two words"]));
         assert_eq!(fixture.audit(), ["installed-package", "two words"]);
         assert_success(&fixture.run(alias, &["x", "local-tool@2"]));
-        assert_eq!(fixture.audit(), ["npx", "local-tool@2"]);
+        fixture.assert_stage("npm", "local-tool@2");
+        assert_eq!(fixture.audit(), ["staged-package"]);
     }
 }
 
@@ -403,17 +412,8 @@ fn selected_package_versions_use_only_the_matching_installed_binary() {
             alias,
             &["x", "--package", "local-tool@2.0.0", "widget", "--flag"],
         ));
-        assert_eq!(
-            fixture.audit(),
-            [
-                "npx",
-                "--package",
-                "local-tool@2.0.0",
-                "--",
-                "widget",
-                "--flag"
-            ]
-        );
+        fixture.assert_stage("npm", "local-tool@2.0.0");
+        assert_eq!(fixture.audit(), ["staged-package", "--flag"]);
         let denied = fixture.run(
             alias,
             &[
@@ -427,6 +427,29 @@ fn selected_package_versions_use_only_the_matching_installed_binary() {
         assert!(!denied.status.success());
         fixture.assert_not_executed();
     }
+}
+
+#[test]
+fn selected_upgrade_ignores_an_old_shim_and_requires_its_own_binary() {
+    let fixture = Fixture::new("pnpm");
+    fixture.file(
+        "node_modules/local-tool/package.json",
+        r#"{"name":"local-tool","version":"1.0.0","bin":{"widget":"bin/widget"}}"#,
+    );
+    fixture.executable("node_modules/local-tool/bin/widget", "old-package", "1.0.0");
+    fixture.executable("node_modules/.bin/widget", "old-shim", "1.0.0");
+    assert_success(&fixture.run(false, &["x", "--package", "local-tool@2.0.0", "widget"]));
+    fixture.assert_stage("pnpm", "local-tool@2.0.0");
+    assert_eq!(fixture.audit(), ["staged-package"]);
+    assert_eq!(
+        std::fs::read_to_string(fixture.path().join("executed.cwd")).unwrap(),
+        fixture.path().canonicalize().unwrap().to_string_lossy()
+    );
+
+    let missing = fixture.run(false, &["x", "--package", "local-tool@3.0.0", "widget"]);
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("declares no `widget`"));
+    assert!(!fixture.path().join("executed").exists());
 }
 
 #[test]
@@ -450,8 +473,9 @@ fn a_selected_package_cannot_borrow_another_packages_binary() {
     for alias in [false, true] {
         let output = fixture.run(alias, &["x", "--package", "missing-package", "widget"]);
         assert!(!output.status.success());
-        assert!(String::from_utf8_lossy(&output.stderr).contains("belongs to another package"));
-        fixture.assert_not_executed();
+        assert!(String::from_utf8_lossy(&output.stderr).contains("declares no `widget`"));
+        fixture.assert_stage("npm", "missing-package@latest");
+        assert!(!fixture.path().join("executed").exists());
     }
 }
 
@@ -465,7 +489,8 @@ fn package_exit_status_is_preserved() {
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(27));
-        assert_eq!(fixture.audit(), ["npx", "tool"]);
+        fixture.assert_stage("npm", "tool@latest");
+        assert_eq!(fixture.audit(), ["staged-package"]);
     }
 }
 
@@ -489,7 +514,8 @@ fn x_help_is_local_until_a_package_has_been_named() {
         );
         fixture.assert_not_executed();
         assert_success(&fixture.run(alias, &["x", "tool", "--help"]));
-        assert_eq!(fixture.audit(), ["npx", "tool", "--help"]);
+        fixture.assert_stage("npm", "tool@latest");
+        assert_eq!(fixture.audit(), ["staged-package", "--help"]);
     }
 }
 

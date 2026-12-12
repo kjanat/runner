@@ -76,6 +76,7 @@ pub(super) enum Dispatch {
 pub(super) struct SpawnDispatch {
     pub(super) task_key: String,
     command: Command,
+    pub(super) stage: Option<tempfile::TempDir>,
     plan: Box<runner_core::Plan>,
     diagnostic: SpawnDiagnostic,
 }
@@ -111,6 +112,7 @@ impl SpawnDispatch {
         Self {
             task_key: String::new(),
             command,
+            stage: None,
             plan: Box::new(plan),
             diagnostic: SpawnDiagnostic::Passthrough,
         }
@@ -243,6 +245,7 @@ pub(super) fn spawn_plan(
     let spawn = SpawnDispatch {
         task_key: token.to_owned(),
         command,
+        stage: None,
         plan: Box::new(plan),
         diagnostic: SpawnDiagnostic::Passthrough,
     };
@@ -268,14 +271,17 @@ fn dispatch_by_package(
         print_pm_explain(overrides, &dep.describe);
         return Ok(Some(spawn_plan(&ctx.root, overrides, bin, args, dep.plan)?));
     }
-    if let Some(shadow) = super::local_dep::foreign_project_bin(ctx, package, bin)? {
+    let reject_shadow = || -> Result<()> {
+        let Some(shadow) = project_bin(ctx, bin) else {
+            return Ok(());
+        };
         bail!(
             "{package} is not installed, and `{bin}` at {} belongs to another package; a fetched \
              {package} lacking `{bin}` would fall through to that one, so install {package} to \
              run its `{bin}`",
             shadow.display()
         );
-    }
+    };
 
     let mut prepared = super::core::prepare(ctx, overrides, bin)?;
     let managed = crate::provider::managed_sources();
@@ -338,8 +344,17 @@ fn dispatch_by_package(
         ),
         other => refusal_error(ctx, bin, &other),
     })?;
+    if super::package_stage::manager(&plan).is_none() {
+        reject_shadow()?;
+    }
     crate::commands::authorize_fetch(overrides, &crate::commands::running(&plan.argv))?;
-    Ok(Some(spawn_plan(&ctx.root, overrides, bin, args, plan)?))
+    let (plan, stage) =
+        super::package_stage::materialize(&prepared, overrides, plan, package, Some(bin), args)?;
+    let mut dispatch = spawn_plan(&ctx.root, overrides, bin, args, plan)?;
+    if let Dispatch::Spawn(spawn) = &mut dispatch {
+        spawn.stage = stage;
+    }
+    Ok(Some(dispatch))
 }
 
 /// Walk the complete core cascade and configure the selected plan for execution.
@@ -445,6 +460,7 @@ fn dispatch_plan(
     let spawn = SpawnDispatch {
         task_key,
         command: cmd,
+        stage: None,
         plan,
         diagnostic,
     };
@@ -1445,7 +1461,7 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_selected_package_refuses_a_bin_another_package_installed() {
+    fn a_missing_selected_package_obeys_fetch_denial_even_with_a_local_bin() {
         let dir = crate::tool::test_support::TempDir::new("package-selector-shadow");
         let bin_dir = dir.path().join("node_modules").join(".bin");
         std::fs::create_dir_all(&bin_dir).expect("bin dir");
@@ -1467,9 +1483,9 @@ mod tests {
         };
 
         let err = resolve_dispatch(&mut ctx, &overrides, "tsx", &[], None, true)
-            .expect_err("the fetched package cannot be told apart from the installed bin");
+            .expect_err("download must be authorized before staging");
         assert!(
-            format!("{err:#}").contains("belongs to another package"),
+            format!("{err:#}").contains("network, which was refused"),
             "{err:#}"
         );
     }
@@ -1490,7 +1506,8 @@ mod tests {
                 explicit: true,
             },
             ..ResolutionOverrides::default()
-        };
+        }
+        .previewing();
 
         let command = expect_command(
             resolve_dispatch(
@@ -1688,7 +1705,8 @@ mod tests {
                 explicit: true,
             },
             ..ResolutionOverrides::default()
-        };
+        }
+        .previewing();
         resolve_dispatch(ctx, &overrides, bin, args, None, true).map(expect_command)
     }
 

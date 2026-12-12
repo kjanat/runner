@@ -550,9 +550,9 @@ fetch, and `download = "ask"` asks on a terminal.
 
 | Selected tool | Package execution           |
 | ------------- | --------------------------- |
-| npm or Node   | `npx <package>`             |
-| Bun           | `bun x <package>`           |
-| pnpm          | `pnpm dlx <package>`        |
+| npm or Node   | Isolated `npm install`      |
+| Bun           | Isolated `bun install`      |
+| pnpm          | Isolated `pnpm install`     |
 | Yarn 2+       | `yarn dlx <package>`        |
 | Deno          | `deno x <package>`          |
 | uv            | `uvx <package>`             |
@@ -575,14 +575,13 @@ run x --package typescript tsserver   # any binary the manifest declares
 ```
 
 An installed package resolves from its own `package.json`, or from `yarn bin`
-under Yarn Plug'n'Play. One that is not installed goes to the package manager's
-package-selecting form: `npx --package`, `bun x --package`,
-`pnpm --package=<name> dlx`, `yarn dlx --package` (Yarn 2+),
-`deno x npm:<name>/<bin>`, `uvx --from`; `--runtime` and a non-Node `--pm`
-pick the form the same way they do for a bare binary. A binary the package does
-not declare is an error listing the ones it has, and so is a fetch for a binary
-another installed package already provides, since the fetched package could not
-be told apart from it. An `npm:` prefix on a task token is refused with the
+under Yarn Plug'n'Play. When npm, Bun or pnpm needs to fetch, runner installs
+the requested package in a temporary directory, then runs only a binary
+declared by that package. An older or unrelated `node_modules/.bin` shim
+cannot satisfy the request. The binary still runs from the original working
+directory. Other package managers use their package-selecting commands:
+`yarn dlx --package` (Yarn 2+), `deno x npm:<name>/<bin>`, or `uvx --from`.
+A binary the selected package does not declare is an error. An `npm:` prefix on a task token is refused with the
 equivalent `--package` form.
 
 For tasks, the `run` binary is equivalent to `runner run`, so:
