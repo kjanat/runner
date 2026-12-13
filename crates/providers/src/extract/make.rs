@@ -153,9 +153,12 @@ fn parse_database(output: &str) -> anyhow::Result<HashSet<String>> {
         if line.is_empty() {
             not_target = false;
             in_recipe = false;
-        } else if in_recipe {
             continue;
-        } else if line.starts_with("#  recipe to execute (") {
+        }
+        if in_recipe {
+            continue;
+        }
+        if line.starts_with("#  recipe to execute (") {
             // Recipes can use a non-tab prefix. Make prints them last in each record.
             in_recipe = true;
         } else if line == "# Not a target:" {
