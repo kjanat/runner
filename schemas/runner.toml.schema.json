@@ -336,6 +336,36 @@
             }
           ]
         },
+        "runner": {
+          "description": "Deprecated spelling of `source`. `source` wins when both are set.",
+          "deprecated": true,
+          "type": [
+            "null",
+            "string"
+          ],
+          "anyOf": [
+            {
+              "enum": [
+                "turbo",
+                "package.json",
+                "make",
+                "just",
+                "task",
+                "deno",
+                "cargo",
+                "go",
+                "bacon",
+                "mise",
+                "pyproject.toml",
+                null
+              ]
+            },
+            {
+              "type": "string",
+              "pattern": "^(?:turbo\\.json|turbo\\.jsonc|Makefile|justfile|go-task|Taskfile|deno\\.json|deno\\.jsonc|cargo-alias|go\\.mod|bacon\\.toml|rtx|mise\\.toml|\\.mise\\.toml|pyproject)$"
+            }
+          ]
+        },
         "pm": {
           "description": "The package manager that runs this task.",
           "type": [
@@ -436,13 +466,72 @@
   "type": "object",
   "properties": {
     "download": {
-      "description": "Whether runner may download a package to run a command: `true`,\n`false`, or `\"ask\"` to confirm each download. Unset, runner asks on an\ninteractive terminal and downloads otherwise.",
+      "description": "Whether runner may download a package to run a command: `true`,\n`false`, or `\"ask\"` to confirm each download. Unset, unknown commands\ncannot download packages. Explicit `x` and `install` commands authorize\ntheir downloads unless a download policy is explicitly configured.",
       "anyOf": [
         {
           "$ref": "#/$defs/Download"
         },
         {
           "type": "null"
+        }
+      ]
+    },
+    "source": {
+      "description": "The task source that must supply a requested task (`make`, `just`, …).\n`--source` and `RUNNER_SOURCE` override this project default.",
+      "type": [
+        "null",
+        "string"
+      ],
+      "anyOf": [
+        {
+          "enum": [
+            "turbo",
+            "package.json",
+            "make",
+            "just",
+            "task",
+            "deno",
+            "cargo",
+            "go",
+            "bacon",
+            "mise",
+            "pyproject.toml",
+            null
+          ]
+        },
+        {
+          "type": "string",
+          "pattern": "^(?:turbo\\.json|turbo\\.jsonc|Makefile|justfile|go-task|Taskfile|deno\\.json|deno\\.jsonc|cargo-alias|go\\.mod|bacon\\.toml|rtx|mise\\.toml|\\.mise\\.toml|pyproject)$"
+        }
+      ]
+    },
+    "runner": {
+      "description": "Deprecated spelling of `source`. `source` wins when both are set.",
+      "deprecated": true,
+      "type": [
+        "null",
+        "string"
+      ],
+      "anyOf": [
+        {
+          "enum": [
+            "turbo",
+            "package.json",
+            "make",
+            "just",
+            "task",
+            "deno",
+            "cargo",
+            "go",
+            "bacon",
+            "mise",
+            "pyproject.toml",
+            null
+          ]
+        },
+        {
+          "type": "string",
+          "pattern": "^(?:turbo\\.json|turbo\\.jsonc|Makefile|justfile|go-task|Taskfile|deno\\.json|deno\\.jsonc|cargo-alias|go\\.mod|bacon\\.toml|rtx|mise\\.toml|\\.mise\\.toml|pyproject)$"
         }
       ]
     },

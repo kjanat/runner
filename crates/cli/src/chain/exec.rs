@@ -347,7 +347,8 @@ impl<'a, O: ParallelOutput> Supervisor<'a, O> {
         // then join readers (their pipes close once the children are
         // reaped, so the threads exit on their own).
         let mut tasks: Vec<O::Task> = Vec::with_capacity(chain.items.len());
-        if let Err(e) = self.spawn_all(ctx, chain, warnings, &mut tasks) {
+        let mut stages = Vec::new();
+        if let Err(e) = self.spawn_all(ctx, chain, warnings, &mut tasks, &mut stages) {
             self.abort(tasks);
             return Err(e);
         }
@@ -367,6 +368,7 @@ impl<'a, O: ParallelOutput> Supervisor<'a, O> {
         chain: &Chain,
         warnings: &mut HashSet<DetectionWarning>,
         tasks: &mut Vec<O::Task>,
+        stages: &mut Vec<tempfile::TempDir>,
     ) -> Result<()> {
         let mut builtins = Vec::new();
         for item in &chain.items {
@@ -392,7 +394,10 @@ impl<'a, O: ParallelOutput> Supervisor<'a, O> {
                 Some(&mut *warnings),
             )?;
             let (child, key) = match dispatch {
-                crate::commands::run::PipedDispatch::Child(child, key) => (child, key),
+                crate::commands::run::PipedDispatch::Child(child, key, stage) => {
+                    stages.extend(stage);
+                    (child, key)
+                }
                 crate::commands::run::PipedDispatch::Builtin(name) => {
                     builtins.push((item, name));
                     continue;

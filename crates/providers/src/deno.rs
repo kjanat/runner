@@ -150,6 +150,14 @@ const CAPS: Capabilities = Capabilities {
     task_table: runner_core::TaskTable::Key("tasks"),
     task_priority: 5,
     probe_priority: 4,
+    tool_exec: Some(ExecCap {
+        program: None,
+        argv: t!["x", Name, Args],
+        reach: Reach::Network,
+        accepts: NameShape::BARE
+            .union(NameShape::VERSIONED)
+            .union(NameShape::REGISTRY),
+    }),
     package_exec: Some(ExecCap {
         program: None,
         argv: runner_core::Template(&[

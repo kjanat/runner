@@ -35,6 +35,7 @@ pub(crate) use install::install;
 pub(crate) use list::list;
 #[cfg(feature = "man")]
 pub(crate) use man::{write_man_pages, write_runner_page_to_stdout};
+pub(crate) use run::package_exec;
 pub(crate) use run::run;
 pub(crate) use schema::write_schema;
 pub(crate) use why::why;

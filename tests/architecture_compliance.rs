@@ -59,17 +59,23 @@ impl Fixture {
         );
     }
 
-    fn run(&self, args: &[&str], download: &str) -> Output {
+    fn command(&self, args: &[&str]) -> Command {
         let mut command = support::command(env!("CARGO_BIN_EXE_runner"));
         command
             .env_clear()
             .env("PATH", self.0.join("bin"))
             .env("HOME", &self.0)
             .env("AUDIT_LOG", self.0.join("executed"))
-            .env("RUNNER_DOWNLOAD", download)
             .current_dir(&self.0)
             .args(args);
-        command.output().unwrap()
+        command
+    }
+
+    fn run(&self, args: &[&str], download: &str) -> Output {
+        self.command(args)
+            .env("RUNNER_DOWNLOAD", download)
+            .output()
+            .unwrap()
     }
 
     fn assert_not_executed(&self) {
@@ -103,7 +109,7 @@ fn local_policy_refuses_install_before_any_package_manager_runs() {
 }
 
 #[test]
-fn without_a_terminal_the_default_downloads_and_an_explicit_ask_refuses() {
+fn installing_authorizes_downloads_unless_an_explicit_policy_refuses() {
     let fixture = Fixture::new();
     let install = || {
         support::command(env!("CARGO_BIN_EXE_runner"))
@@ -139,7 +145,7 @@ fn without_a_terminal_the_default_downloads_and_an_explicit_ask_refuses() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn on_a_terminal_the_default_asks_unless_ci_or_github_actions_says_otherwise() {
+fn unknown_commands_require_opt_in_on_terminals_and_in_ci() {
     use actions_rs::env::vars::{CI, GITHUB_ACTIONS};
 
     let Some(script) = ["/usr/bin/script", "/bin/script"]
@@ -180,16 +186,260 @@ fn on_a_terminal_the_default_asks_unless_ci_or_github_actions_says_otherwise() {
     };
     let fetch = "run audit-missing-tool";
     let (terminal, ran) = on_terminal(fetch, None);
-    assert!(terminal.contains("[y/N]"), "{terminal}");
-    assert!(!ran, "a declined prompt must not fetch: {terminal}");
+    assert!(!terminal.contains("[y/N]"), "{terminal}");
+    assert!(terminal.contains("refused"), "{terminal}");
+    assert!(!ran, "an unknown command must not fetch: {terminal}");
     for ci in [(CI, "true"), (GITHUB_ACTIONS, "true")] {
         let (output, ran) = on_terminal(fetch, Some(ci));
         assert!(!output.contains("[y/N]"), "{ci:?}: {output}");
-        assert!(ran, "{ci:?} fetches without asking: {output}");
+        assert!(output.contains("refused"), "{ci:?}: {output}");
+        assert!(!ran, "{ci:?} must not implicitly fetch: {output}");
     }
+    let (asked, ran) = on_terminal("--download=ask run audit-missing-tool", None);
+    assert!(asked.contains("[y/N]"), "{asked}");
+    assert!(!ran, "a declined prompt must not fetch: {asked}");
     let (install, ran) = on_terminal("install --no-tools", None);
     assert!(!install.contains("[y/N]"), "{install}");
     assert!(ran, "an install runs without asking: {install}");
+}
+
+#[test]
+fn missing_tasks_never_execute_package_runners_without_download_opt_in() {
+    for manager in ["npm", "bun"] {
+        let fixture = Fixture::new();
+        fixture.program(if manager == "npm" { "npx" } else { "bun" });
+        fixture.file(
+            "package.json",
+            &format!(r#"{{"name":"audit","packageManager":"{manager}@1.0.0"}}"#),
+        );
+        for args in [
+            vec!["run", "audit-missing-tool"],
+            vec!["--dry-run", "run", "audit-missing-tool"],
+            vec!["why", "audit-missing-tool"],
+        ] {
+            let output = fixture.command(&args).output().unwrap();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success(), "{manager} {args:?}: {stderr}");
+            assert!(
+                stderr.contains("not found") && stderr.contains("--download"),
+                "{manager} {args:?}: {stderr}"
+            );
+            fixture.assert_not_executed();
+        }
+        for (args, config) in [
+            (vec!["--download", "run", "audit-missing-tool"], ""),
+            (vec!["run", "audit-missing-tool"], "download = true\n"),
+        ] {
+            fixture.file("runner.toml", config);
+            let output = fixture.command(&args).output().unwrap();
+            assert!(
+                output.status.success(),
+                "{manager} {args:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let executed = std::fs::read_to_string(fixture.0.join("executed")).unwrap();
+            assert!(executed.contains("audit-missing-tool"), "{executed}");
+            std::fs::remove_file(fixture.0.join("executed")).unwrap();
+        }
+    }
+}
+
+#[test]
+fn local_executables_still_run_without_download_opt_in() {
+    let fixture = Fixture::new();
+    fixture.program("audit-host");
+    fixture.executable("audit-file", "#!/bin/sh\necho file >> \"$AUDIT_LOG\"\n");
+    std::fs::create_dir_all(fixture.0.join("node_modules/.bin")).unwrap();
+    fixture.executable(
+        "node_modules/.bin/audit-local",
+        "#!/bin/sh\necho dependency >> \"$AUDIT_LOG\"\n",
+    );
+    for name in ["audit-host", "./audit-file", "audit-local"] {
+        let output = fixture.command(&["run", name]).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(fixture.0.join("executed").exists());
+        std::fs::remove_file(fixture.0.join("executed")).unwrap();
+    }
+}
+
+#[test]
+fn legacy_runner_pins_cannot_fall_through_to_a_package_download() {
+    let fixture = Fixture::new();
+    fixture.program("npx");
+    fixture.file("Makefile", "plain:\n\t@echo plain\n");
+    for config in [
+        "source = 'make'\n",
+        "runner = 'make'\n",
+        "[tasks.audit-missing-tool]\nsource = 'make'\n",
+        "[tasks.audit-missing-tool]\nrunner = 'make'\n",
+    ] {
+        fixture.file("runner.toml", config);
+        let output = fixture.run(&["run", "audit-missing-tool"], "true");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{config}: {stderr}");
+        assert!(stderr.contains("make"), "{config}: {stderr}");
+        fixture.assert_not_executed();
+    }
+    fixture.file("runner.toml", "");
+    for variable in ["RUNNER_RUNNER", "RUNNER_SOURCE"] {
+        let output = fixture
+            .command(&["--download", "run", "audit-missing-tool"])
+            .env(variable, "make")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{variable}: {stderr}");
+        assert!(stderr.contains("make"), "{variable}: {stderr}");
+        fixture.assert_not_executed();
+    }
+}
+
+#[test]
+fn canonical_source_environment_and_cli_override_the_legacy_runner_variable() {
+    let fixture = Fixture::new();
+    fixture.file("Makefile", "plain:\n\t@echo plain\n");
+    for (args, source, legacy) in [
+        (vec!["--dry-run", "run", "first"], "package.json", "make"),
+        (
+            vec!["--source", "package.json", "--dry-run", "run", "first"],
+            "make",
+            "invalid-runner",
+        ),
+        (
+            vec!["--source", "package.json", "--dry-run", "run", "first"],
+            "",
+            "make",
+        ),
+    ] {
+        let output = fixture
+            .command(&args)
+            .env("RUNNER_SOURCE", source)
+            .env("RUNNER_RUNNER", legacy)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{args:?}: {stderr}");
+        assert!(
+            stderr.contains("npm") && stderr.contains("first"),
+            "{stderr}"
+        );
+        fixture.assert_not_executed();
+    }
+    let invalid = fixture
+        .command(&["run", "first"])
+        .env("RUNNER_RUNNER", "invalid-runner")
+        .output()
+        .unwrap();
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("RUNNER_RUNNER"));
+    fixture.assert_not_executed();
+
+    fixture.file(
+        "runner.toml",
+        "source = 'make'\n[tasks.first]\nsource = 'package.json'\n",
+    );
+    let task = fixture
+        .command(&["--dry-run", "run", "first"])
+        .output()
+        .unwrap();
+    assert!(
+        task.status.success(),
+        "{}",
+        String::from_utf8_lossy(&task.stderr)
+    );
+    let environment = fixture
+        .command(&["--dry-run", "run", "first"])
+        .env("RUNNER_SOURCE", "make")
+        .output()
+        .unwrap();
+    assert!(!environment.status.success());
+    fixture.assert_not_executed();
+}
+
+#[test]
+fn eval_generated_make_tasks_are_listed_and_run_instead_of_package_exec() {
+    let Some(make) = runner_core::probe_with("make", &[]) else {
+        return;
+    };
+    let version = Command::new(&make).arg("--version").output().unwrap();
+    if !String::from_utf8_lossy(&version.stdout).starts_with("GNU Make") {
+        return;
+    }
+    let fixture = Fixture::new();
+    std::os::unix::fs::symlink(make, fixture.0.join("bin/make")).unwrap();
+    fixture.program("npx");
+    fixture.file(
+        "Makefile",
+        "define target\n.PHONY: hello-$1\nhello-$1:\n\t@echo hello $1; :\nendef\n$(eval $(call \
+         target,world))\nplain:\n\t@echo plain\n-include $(OBJECTS:.o=.d)\n",
+    );
+    let literal = fixture
+        .command(&["list"])
+        .env_remove("RUNNER_MAKE_EVALUATE")
+        .output()
+        .unwrap();
+    assert!(literal.status.success());
+    let literal = String::from_utf8_lossy(&literal.stdout);
+    assert!(
+        literal.contains("plain") && !literal.contains("hello-world"),
+        "{literal}"
+    );
+    let listed = fixture
+        .command(&["list"])
+        .env("RUNNER_MAKE_EVALUATE", "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&listed.stdout);
+    assert!(listed.status.success(), "{stdout}");
+    assert!(
+        stdout.contains("hello-world") && stdout.contains("plain"),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.contains("-include") && !stdout.contains("hello-$1"),
+        "{stdout}"
+    );
+    for selected in [false, true] {
+        let mut command = fixture.command(&["run", "hello-world"]);
+        command.env("RUNNER_MAKE_EVALUATE", "1");
+        if selected {
+            command.env("RUNNER_RUNNER", "make");
+        }
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("hello world"));
+        fixture.assert_not_executed();
+    }
+    fixture.file(
+        "Makefile",
+        "ifeq ($(MAKECMDGOALS),deploy)\ndeploy:\n\t@echo deploy-ready; :\nendif\nifeq \
+         ($(MODE),release)\nrelease:\n\t@echo release-ready; :\nendif\n",
+    );
+    for (args, expected) in [
+        (&["run", "deploy"][..], "deploy-ready"),
+        (&["run", "release", "MODE=release"][..], "release-ready"),
+    ] {
+        let output = fixture
+            .command(args)
+            .env("RUNNER_MAKE_EVALUATE", "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains(expected));
+        fixture.assert_not_executed();
+    }
 }
 
 #[test]

@@ -80,6 +80,8 @@ mod tests {
             let runs = provider.caps.install.is_some()
                 || provider.caps.run_task.is_some()
                 || provider.caps.exec.is_some()
+                || provider.caps.tool_exec.is_some()
+                || provider.caps.package_exec.is_some()
                 || provider.caps.run_file.is_some()
                 || provider.caps.test.is_some();
             assert!(
@@ -342,6 +344,8 @@ mod tests {
                 provider.caps.install.map(|cap| cap.argv),
                 provider.caps.run_task.map(|cap| cap.argv),
                 provider.caps.exec.map(|cap| cap.argv),
+                provider.caps.tool_exec.map(|cap| cap.argv),
+                provider.caps.package_exec.map(|cap| cap.argv),
                 run_file,
                 provider.caps.test.map(|cap| cap.argv),
             ]

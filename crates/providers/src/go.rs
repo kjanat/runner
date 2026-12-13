@@ -44,6 +44,12 @@ const CAPS: Capabilities = Capabilities {
     writes: &["vendor"],
     task_priority: 7,
     file_fallback: true,
+    tool_exec: Some(ExecCap {
+        program: None,
+        argv: t!["run", Name, Args],
+        reach: Reach::Network,
+        accepts: NameShape::PATH_LIKE.union(NameShape::VERSIONED),
+    }),
     install: Some(InstallCap {
         argv: t!["mod", "download"],
         frozen: Frozen::Unsupported,

@@ -101,7 +101,7 @@ l             -- → clippy --all-targets --all-features -- -D warnings -D clipp
 --pm              -- The package manager to use (npm, yarn, pnpm, bun, deno, cargo, go, uv, poetry, pipenv, bundler, composer)
 --runtime         -- The JavaScript runtime to use (bun, deno, node)
 --source          -- The task source that must supply the task (turbo, package.json, make, just, task, deno, cargo, go, bacon, mise, pyproject.toml)
---package         -- Run <TASK> as the binary npm package <NAME> declares
+--package         -- Execute the named binary from package <NAME>
 --download        -- Download packages a command needs: true, false or ask
 --no-download     -- Refuse a command that needs a download
 --dry-run         -- Print what would run and why, without running it
@@ -130,6 +130,7 @@ Use the same shape everywhere:
 ```sh
 run <TAB>
 runner install test build deploy
+run x prettier --write .
 ```
 
 Let each repo decide what the tasks actually mean.
@@ -466,16 +467,9 @@ declares, without touching the network. A package that declares several
 binaries none of which is named after it, or none at all, is reported rather
 than guessed at.
 
-Failing that, it executes `<target>` through the detected toolchain where
-appropriate, such as:
-
-```text
-npm exec / npx, yarn run / yarn exec, pnpm exec, bun x,
-deno x, uvx, go run
-```
-
-For package managers without a matching exec primitive, runner falls back to
-executing `<target>` directly from `PATH`.
+Installed binaries on the project path or host `PATH` run without download
+permission. An unknown name fails by default instead of fetching a package
+with the same name.
 
 A task that resolves back to itself through a nested `runner`/`run` is
 refused with the cycle it found (`package.json:tsc -> package.json:tsc`)
@@ -503,7 +497,7 @@ refused with both names:
 ```sh
 run --runtime bun build      # bun --bun run build
 run --runtime bun ./cli.js   # bun ./cli.js, even with a #!/usr/bin/env node line
-run --runtime bun eslint .   # bun x --bun eslint .
+run x --runtime bun eslint . # bun x --bun eslint .
 ```
 
 `bun run build` starts the script under bun, but a dependency bin carrying a
@@ -535,29 +529,62 @@ Set it per project with `[runtime] javascript`, per task with
 `[tasks.<name>.runtime] javascript`, or per invocation with `RUNNER_RUNTIME`.
 Nested `runner`/`run` calls inherit the flag and the variable.
 
-### Package selection
+### Execute a package
 
-A bare binary name resolves through whichever package won the shared
-`node_modules/.bin` link. `--package` names the package instead, and the task
-token names one of the binaries its manifest declares:
+`runner x` and `run x` are runner's equivalents of `npx` and `bunx`:
 
 ```sh
-run --package typescript tsc -v     # typescript's own bin/tsc, never another package's tsc
-run --package typescript tsserver   # any binary the manifest declares
+run x eslint .
+runner x prettier@3 --write .
+run x --pm pnpm @biomejs/biome check .
+run x --runtime bun prettier --write .
+run x --package typescript tsc --noEmit
+```
+
+`x` selects the package executor directly, skipping runner's project-task
+and file lookup. An installed package runs the binary its own manifest
+declares; otherwise the selected package manager handles the fetch and
+binary lookup. Calling `x` authorizes that fetch without an extra flag. An explicit
+`--no-download`, `RUNNER_DOWNLOAD=false` or `download = false` still refuses a
+fetch, and `download = "ask"` asks on a terminal.
+
+| Selected tool | Package execution           |
+| ------------- | --------------------------- |
+| npm or Node   | Isolated `npm install`      |
+| Bun           | Isolated `bun install`      |
+| pnpm          | Isolated `pnpm install`     |
+| Yarn 2+       | `yarn dlx <package>`        |
+| Deno          | `deno x <package>`          |
+| uv            | `uvx <package>`             |
+| Go            | `go run <module>@<version>` |
+
+Yarn Classic has no package-fetching executor; select another with `--pm`.
+Put runner options before the package name. Everything after it, including
+`--help`, is forwarded to the package. `run x --help` shows help for `x`.
+To run a project task literally named `x`, use `runner run x` or `run -- x`.
+
+### Package selection
+
+With `x`, a bare name is a package name, not a lookup in the shared
+`node_modules/.bin` directory. To run a binary with a different name from
+its package, use `--package` and name a binary the manifest declares:
+
+```sh
+run x --package typescript tsc -v     # typescript's own bin/tsc, never another package's tsc
+run x --package typescript tsserver   # any binary the manifest declares
 ```
 
 An installed package resolves from its own `package.json`, or from `yarn bin`
-under Yarn Plug'n'Play. One that is not installed goes to the package manager's
-package-selecting form: `npx --package`, `bun x --package`,
-`pnpm --package=<name> dlx`, `yarn dlx --package` (Yarn 2+),
-`deno x npm:<name>/<bin>`, `uvx --from`; `--runtime` and a non-Node `--pm`
-pick the form the same way they do for a bare binary. A binary the package does
-not declare is an error listing the ones it has, and so is a fetch for a binary
-another installed package already provides, since the fetched package could not
-be told apart from it. An `npm:` prefix on a task token is refused with the
+under Yarn Plug'n'Play. When npm, Bun or pnpm needs to fetch, runner installs
+the requested package in a temporary directory, then runs only a binary
+declared by that package. An older or unrelated `node_modules/.bin` shim
+cannot satisfy the request. The binary still runs from the original working
+directory. Other package managers use their package-selecting commands:
+`yarn dlx --package` (Yarn 2+), `deno x npm:<name>/<bin>`, or `uvx --from`.
+A binary the selected package does not declare is an error. An `npm:` prefix on a task token is refused with the
 equivalent `--package` form.
 
-The `run` binary is equivalent to `runner run`, so:
+For tasks, the `run` binary is equivalent to `runner run`, so:
 
 ```sh
 run clean
@@ -598,9 +625,10 @@ extra setup.
 ```toml
 #:schema https://kjanat.github.io/runner/schemas/runner.toml.schema.json
 
-# Downloads a command needs: true, false or "ask". Unset, runner asks on an
-# interactive terminal outside CI and allows elsewhere. "ask" without a
-# terminal refuses.
+# Downloads a command needs: true, false or "ask". Unset, unknown commands
+# cannot download packages. "ask" prompts on a terminal and refuses without
+# one. `runner x` and `runner install` authorize their downloads unless
+# this setting says otherwise.
 download = "ask"
 
 [runtime]
@@ -662,6 +690,19 @@ stdout = false
 `[tasks.<name>.output]` takes the same `progress`, `groups`, `timing`, `tool`
 and `task` settings as `[output]`.
 
+Set top-level `source = "make"` to require Make tasks throughout the project;
+a task's `source` overrides that default. `runner = "make"` remains accepted
+as a deprecated spelling of `source`, both at top level and inside a task
+table. If both spellings appear in one table, `source` wins. A required source
+never falls back to another task runner or a package download.
+
+Use `runner x <package>` or `run x <package>` to fetch and execute a package.
+Ordinary unknown task names cannot trigger a download by default. The existing
+`--download`, `RUNNER_DOWNLOAD=1` and `download = true` settings also opt task
+fallbacks into fetching; `download = "ask"` requires terminal confirmation.
+Local executables and installed dependency binaries run without download
+permission.
+
 `scripts = false` skips install-time lifecycle scripts where the package
 manager allows it (npm, yarn, pnpm, bun, composer; deno denies them already).
 `scripts = true` forces them on where the manager can express it. bun and pnpm
@@ -681,6 +722,7 @@ set the same variable as their flag. The `run` binary's own flags read
 | `RUNNER_PM`              | `--pm`                                     |
 | `RUNNER_RUNTIME`         | `--runtime`                                |
 | `RUNNER_SOURCE`          | `--source`                                 |
+| `RUNNER_RUNNER`          | Deprecated alias for `RUNNER_SOURCE`       |
 | `RUNNER_PACKAGE`         | `--package`                                |
 | `RUNNER_DOWNLOAD`        | `--download`, `--no-download`              |
 | `RUNNER_ON_FAIL`         | `--on-fail`, `-k`, `-K`                    |
@@ -695,6 +737,8 @@ set the same variable as their flag. The `run` binary's own flags read
 Boolean variables take `1`/`0`, `true`/`false`, `yes`/`no` or `on`/`off`.
 `runner doctor` reports a variable with an invalid value and keeps going;
 other commands refuse to run.
+`RUNNER_SOURCE` takes precedence over `RUNNER_RUNNER` when both are nonempty;
+`--source` takes precedence over either variable.
 
 Unknown keys are rejected at parse time. Every field is optional; omit a
 section to keep its defaults. A committed JSON Schema lives at
@@ -824,6 +868,18 @@ path.
 ---
 
 </details>
+
+### Make targets
+
+By default, Make discovery reads literal targets without running Make. It
+uses GNU make's priority: `GNUmakefile`, `makefile`, then `Makefile`.
+
+For a project you trust, set `RUNNER_MAKE_EVALUATE=1` in the invoking
+environment to include targets from `$(eval ...)`, variable expansion and
+included files. GNU make then evaluates parse-time functions; the query
+stops before recipes or included-file regeneration. Literal targets remain
+discoverable because a goal or variable assignment can enable them at run
+time. If the query fails, runner keeps the literal targets and warns.
 
 ## Features
 

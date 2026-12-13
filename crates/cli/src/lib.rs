@@ -357,6 +357,13 @@ where
     command = shorten_help_subcommand(hide_inapplicable_globals(command));
 
     let parsed = invocation::parse::<args::Cli>(command.clone(), &args)?;
+    if matches!(parsed.cli.command, Some(args::Command::X(_))) {
+        validate_package_exec_flags(
+            &mut command,
+            &parsed.origins,
+            args::ChainModeFlags::default(),
+        )?;
+    }
     if version_request(&parsed.cli.version, parsed.cli.global.quiet).is_some()
         && parsed.cli.command.is_some()
     {
@@ -366,6 +373,27 @@ where
         ));
     }
     Ok(parsed)
+}
+
+/// Package execution has no task chain or task source to select.
+fn validate_package_exec_flags(
+    command: &mut clap::Command,
+    origins: &invocation::Origins,
+    mode: args::ChainModeFlags,
+) -> Result<(), clap::Error> {
+    if mode.mode().is_some() || CHAIN_FLAGS.iter().any(|id| origins.is_cli(id)) {
+        return Err(command.error(
+            clap::error::ErrorKind::ArgumentConflict,
+            "x executes one package binary and cannot be combined with chain flags",
+        ));
+    }
+    if origins.is_cli("source") {
+        return Err(command.error(
+            clap::error::ErrorKind::ArgumentConflict,
+            "--source selects project tasks and cannot be used with x",
+        ));
+    }
+    Ok(())
 }
 
 /// Move a leading top-level help request ahead of earlier options so help wins
@@ -438,7 +466,8 @@ const PROJECT_FLAGS: &[&str] = &["pm", "runtime", "source"];
 
 /// Must run before `Command::build`, which skips subcommands that already hold the id.
 fn hide_inapplicable_globals(mut command: clap::Command) -> clap::Command {
-    let hidden: [(&str, &[&[&str]]); 8] = [
+    let hidden: [(&str, &[&[&str]]); 9] = [
+        ("x", &[CHAIN_FLAGS, &["source"]]),
         ("list", &[CHAIN_FLAGS, FETCH_FLAGS]),
         ("info", &[CHAIN_FLAGS, FETCH_FLAGS]),
         ("completions", &[CHAIN_FLAGS, FETCH_FLAGS, PROJECT_FLAGS]),
@@ -499,9 +528,12 @@ pub fn run_alias_from_env() -> Result<i32> {
     let bin = bin_name_from_arg0(&std::env::args_os().next().unwrap_or_default())
         .unwrap_or_else(|| "run".to_string());
     clap_complete::CompleteEnv::with_factory(move || {
-        configure_cli_command(args::RunAliasCli::command(), true)
-            .name(bin.clone())
-            .bin_name(bin.clone())
+        configure_cli_command(
+            hide_inapplicable_globals(args::RunAliasCli::command()),
+            true,
+        )
+        .name(bin.clone())
+        .bin_name(bin.clone())
     })
     .shells(complete::SHELLS)
     .complete();
@@ -575,10 +607,15 @@ where
         command = command.name(bin_name.clone()).bin_name(bin_name);
     }
     let args = prioritize_top_level_help(args, &command);
+    command = hide_inapplicable_globals(command);
 
     let parsed = invocation::parse::<args::RunAliasCli>(command.clone(), &args)?;
     let cli = &parsed.cli;
-    let has_task_action = cli.task.is_some()
+    if cli.command.is_some() {
+        validate_package_exec_flags(&mut command, &parsed.origins, cli.mode)?;
+    }
+    let has_task_action = cli.command.is_some()
+        || cli.task.is_some()
         || !cli.args.is_empty()
         || cli.mode.sequential
         || cli.mode.parallel
@@ -607,6 +644,7 @@ where
 ///   dropped before override building, so, unlike the old eager builder,
 ///   a bare `run -k`/`-K` no longer conflicts with an opposite-polarity
 ///   `RUNNER_KILL_ON_FAIL`/`RUNNER_KEEP_GOING` or `[chain]` config;
+/// - `x` becomes [`args::Command::X`] with its package name and forwarded arguments;
 /// - everything else becomes [`args::Command::Run`] carrying the alias's
 ///   task, forwarded args, and chain flags.
 ///
@@ -621,15 +659,14 @@ fn dispatch_run_alias(
     env_warnings: Vec<types::DetectionWarning>,
     dir: &Path,
 ) -> Result<i32> {
-    let bare = cli.task.is_none() && cli.mode.mode().is_none();
-    let command = if bare {
-        None
-    } else {
-        Some(args::Command::Run {
+    let command = match cli.command {
+        Some(args::RunAliasCommand::X(exec)) => Some(args::Command::X(exec)),
+        None if cli.task.is_none() && cli.mode.mode().is_none() => None,
+        None => Some(args::Command::Run {
             task: cli.task,
             args: cli.args,
             mode: cli.mode,
-        })
+        }),
     };
     dispatch(
         args::Cli {
@@ -1325,6 +1362,9 @@ fn dispatch(
         Some(args::Command::Run {
             task, args, mode, ..
         }) => dispatch_run(&ctx, &overrides, task, args, mode),
+        Some(args::Command::X(args::PackageExecArgs { name, args })) => {
+            commands::package_exec::run(&ctx, &overrides, &name, &args)
+        }
         Some(args::Command::External(args)) => {
             if args.is_empty() {
                 commands::info(&ctx, &overrides, false)?;
@@ -1418,6 +1458,254 @@ mod tests {
     {
         super::parse_run_alias_cli(args).map(|parsed| parsed.cli)
     }
+
+    fn parse_package_exec(
+        alias: bool,
+        words: &[&str],
+    ) -> Result<(args::GlobalOpts, args::PackageExecArgs), clap::Error> {
+        let argv =
+            std::iter::once(if alias { "run" } else { "runner" }).chain(words.iter().copied());
+        if alias {
+            let cli = parse_run_alias_cli(argv)?;
+            let Some(args::RunAliasCommand::X(exec)) = cli.command else {
+                panic!("expected package execution: {cli:?}");
+            };
+            Ok((cli.global, exec))
+        } else {
+            let cli = parse_cli(argv)?;
+            let Some(args::Command::X(exec)) = cli.command else {
+                panic!("expected package execution: {cli:?}");
+            };
+            Ok((cli.global, exec))
+        }
+    }
+
+    #[test]
+    fn explicit_x_keeps_selectors_before_the_package_and_forwards_everything_after_it() {
+        let selectors = [
+            "--pm",
+            "bun",
+            "--runtime",
+            "node",
+            "--package",
+            "typescript",
+            "--download=false",
+            "-qq",
+        ];
+        let forwarded = [
+            "-p",
+            "tsconfig.json",
+            "--source",
+            "make",
+            "--pm",
+            "npm",
+            "--package",
+            "other",
+            "--help",
+            "--version",
+            "--download",
+            "--define=hello world",
+        ];
+        for alias in [false, true] {
+            for flags_first in [false, true] {
+                let mut words = Vec::new();
+                if !flags_first {
+                    words.push("x");
+                }
+                words.extend(selectors);
+                if flags_first {
+                    words.push("x");
+                }
+                words.push("tsc");
+                words.extend(forwarded);
+                let (global, exec) = parse_package_exec(alias, &words).unwrap();
+                assert_eq!(global.pm, Some(ProviderId::Bun));
+                assert_eq!(global.runtime, Some(ProviderId::Node));
+                assert_eq!(global.package.as_deref(), Some("typescript"));
+                assert_eq!(
+                    global.network.download,
+                    Some(crate::config::Download::Refuse)
+                );
+                assert_eq!(global.quiet, 2);
+                assert_eq!(global.source, None);
+                assert_eq!(exec.name, "tsc");
+                assert_eq!(exec.args, forwarded);
+            }
+        }
+    }
+
+    #[test]
+    fn explicit_x_requires_a_package_and_owns_help_before_the_package() {
+        for alias in [false, true] {
+            let missing = parse_package_exec(alias, &["x"]).unwrap_err();
+            assert_eq!(
+                missing.kind(),
+                clap::error::ErrorKind::MissingRequiredArgument
+            );
+            let help = parse_package_exec(alias, &["x", "--help"]).unwrap_err();
+            assert_eq!(help.kind(), clap::error::ErrorKind::DisplayHelp);
+            let text = help.to_string();
+            for wanted in [
+                "PACKAGE_OR_BIN",
+                "--pm",
+                "--runtime",
+                "--package",
+                "--download",
+            ] {
+                assert!(text.contains(wanted), "{wanted}: {text}");
+            }
+            for hidden in [
+                "--source",
+                "--on-fail",
+                "--keep-going",
+                "--sequential",
+                "Version output",
+            ] {
+                assert!(!text.contains(hidden), "{hidden}: {text}");
+            }
+        }
+    }
+
+    #[test]
+    fn explicit_x_rejects_task_chain_and_source_flags() {
+        for alias in [false, true] {
+            for words in [
+                vec!["-s", "x", "tool"],
+                vec!["-p", "x", "tool"],
+                vec!["x", "--sequential", "tool"],
+                vec!["x", "--parallel", "tool"],
+                vec!["-k", "x", "tool"],
+                vec!["x", "-K", "tool"],
+                vec!["--on-fail", "continue", "x", "tool"],
+                vec!["x", "--on-fail=wait", "tool"],
+                vec!["--source", "make", "x", "tool"],
+                vec!["x", "--source=make", "tool"],
+            ] {
+                let error = parse_package_exec(alias, &words).unwrap_err();
+                assert!(
+                    matches!(
+                        error.kind(),
+                        clap::error::ErrorKind::ArgumentConflict
+                            | clap::error::ErrorKind::UnknownArgument
+                    ),
+                    "{alias}/{words:?}: {error}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn literal_x_and_help_tasks_remain_available() {
+        for verb in ["run", "r"] {
+            let cli = parse_cli(["runner", verb, "x", "--help"]).unwrap();
+            let Some(args::Command::Run { task, args, .. }) = cli.command else {
+                panic!("literal task became a command: {cli:?}");
+            };
+            assert_eq!(task.as_deref(), Some("x"));
+            assert_eq!(args, ["--help"]);
+        }
+        for words in [
+            vec!["run", "--", "x", "--help"],
+            vec!["run", "package.json:x", "--help"],
+            vec!["run", "help", "--help"],
+        ] {
+            let cli = parse_run_alias_cli(words).unwrap();
+            assert!(cli.command.is_none());
+            assert_eq!(cli.args, ["--help"]);
+        }
+        let cli = parse_run_alias_cli(["run", "-s", "first", "x", "last"]).unwrap();
+        assert!(cli.command.is_none());
+        assert_eq!(cli.task.as_deref(), Some("first"));
+        assert_eq!(cli.args, ["x", "last"]);
+        assert!(cli.mode.sequential);
+    }
+
+    #[test]
+    fn explicit_x_keeps_package_values_and_separators_literal() {
+        for alias in [false, true] {
+            let (global, exec) = parse_package_exec(
+                alias,
+                &["--dir", "x", "--package", "x", "x", "x", "--", "--help"],
+            )
+            .unwrap();
+            assert_eq!(global.project_dir, Some(PathBuf::from("x")));
+            assert_eq!(global.package.as_deref(), Some("x"));
+            assert_eq!(exec.name, "x");
+            assert_eq!(exec.args, ["--help"]);
+            let (_, exec) =
+                parse_package_exec(alias, &["x", "tool", "--", "--", "--help"]).unwrap();
+            assert_eq!(exec.args, ["--", "--help"]);
+        }
+    }
+
+    #[test]
+    fn explicit_x_quiet_flags_follow_the_package_boundary() {
+        for (binary, position) in [
+            ("runner", args::TaskPosition::AfterRunSubcommand),
+            ("run", args::TaskPosition::First),
+        ] {
+            assert_eq!(
+                super::quiet_level_from_args([binary, "x", "-qqqq", "tool"], position),
+                crate::tool::QuietLevel::Mute
+            );
+            assert_eq!(
+                super::quiet_level_from_args([binary, "x", "tool", "-qqqq"], position),
+                crate::tool::QuietLevel::Off
+            );
+        }
+    }
+
+    #[test]
+    fn explicit_x_completion_uses_package_selectors_without_project_task_arguments() {
+        use clap::CommandFactory as _;
+        for (binary, command) in [
+            ("runner", args::Cli::command()),
+            ("run", args::RunAliasCli::command()),
+        ] {
+            let mut command = super::hide_inapplicable_globals(command);
+            assert!(command.find_subcommand("x").is_some());
+            let values = clap_complete::engine::complete(
+                &mut command,
+                [binary, "x", "--"].map(OsString::from).into(),
+                2,
+                None,
+            )
+            .unwrap();
+            let values: Vec<_> = values
+                .iter()
+                .map(|candidate| candidate.get_value().to_string_lossy())
+                .collect();
+            for flag in ["--pm", "--runtime", "--package", "--download"] {
+                assert!(
+                    values.iter().any(|value| value == flag),
+                    "{binary}/{flag}: {values:?}"
+                );
+            }
+            for flag in [
+                "--source",
+                "--on-fail",
+                "--keep-going",
+                "--sequential",
+                "--parallel",
+            ] {
+                assert!(
+                    !values.iter().any(|value| value == flag),
+                    "{binary}/{flag}: {values:?}"
+                );
+            }
+            let tail = clap_complete::engine::complete(
+                &mut command,
+                [binary, "x", "tool", "project-task"]
+                    .map(OsString::from)
+                    .into(),
+                3,
+                None,
+            )
+            .unwrap();
+            assert!(tail.is_empty(), "{binary}: {tail:?}");
+        }
+    }
+
     use crate::args;
     use crate::resolver::ResolveError;
     use crate::tool::test_support::TempDir;

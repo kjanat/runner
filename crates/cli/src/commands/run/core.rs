@@ -168,15 +168,12 @@ pub(crate) fn policy(overrides: &ResolutionOverrides, key: Option<&str>) -> Poli
             },
         );
     }
-    let source = overrides
-        .source
-        .as_ref()
-        .map(|chosen| (chosen.source, chosen.origin.clone()))
-        .or_else(|| Some((task.source?, config(key?)?)))
-        .and_then(|(source, origin)| {
+    let source = key
+        .map_or_else(|| overrides.source.clone(), |key| overrides.source_for(key))
+        .and_then(|chosen| {
             Some(Choice {
-                id: source_provider(source)?,
-                from: layer(&origin),
+                id: source_provider(chosen.source)?,
+                from: layer(&chosen.origin),
             })
         });
     Policy {
