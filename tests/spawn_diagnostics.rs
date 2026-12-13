@@ -388,6 +388,7 @@ fn typo_explanation_preserves_visited_rungs() {
             "file",
             "dep",
             "test",
+            "command",
             "bins",
             "host",
             "local-exec"

@@ -295,6 +295,7 @@ pub struct Capabilities {
     pub tool_exec: Option<ExecCap>, // explicit package execution (`x`)
     pub run_file: Option<RunFileCap>,
     pub test: Option<TestCap>,
+    pub commands: &'static [NativeCommandCap],
     pub bins: Option<BinsCap>,
     pub writes: &'static [&'static str], // install dirs this provider materialises
     pub packages: Option<PackagesCap>,
@@ -377,6 +378,11 @@ pub struct TestCap {
     pub discovery: Discovery, /* Tool (the runner finds its own files) | Files { patterns } | Detect(fn(&[&Path])) */
 }
 
+pub struct NativeCommandCap {
+    pub name: &'static str, // exact command accepted after project tasks and dependencies
+    pub argv: Template,     // ["fmt", "--no-script", Args]; always local
+}
+
 pub struct BinsCap {
     pub dirs: BinDirs,
 } // Static(&["node_modules/.bin"]) | Ask(fn(&Path) -> io::Result<Vec<PathBuf>>)
@@ -449,6 +455,7 @@ pub enum Op<'a> {
     Exec { name: &'a str, args: &'a [String] },
     RunFile { file: &'a Path, args: &'a [String] },
     Test { args: &'a [String] },
+    Command { name: &'a str, args: &'a [String] },
     Clean,
     Health { check: usize },
 }
@@ -654,6 +661,11 @@ pub static CASCADE: &[Rung] = &[
         reach: Reach::Local,
     },
     Rung {
+        name: "command",
+        needs: Need::Cap(Cap::Command),
+        reach: Reach::Local,
+    },
+    Rung {
         name: "bins",
         needs: Need::ProjectBins,
         reach: Reach::Local,
@@ -680,6 +692,12 @@ pub static CASCADE: &[Rung] = &[
     },
 ];
 ```
+
+The command rung uses a provider's declared native command, such as Bun's
+`check`, `fmt`, or `lint`. A chosen runtime supplies its own commands; otherwise
+the selected package manager does, following the same scope and evidence order
+as project tasks. It runs before host executables so a host `fmt` does not steal
+Bun's formatter. Source-constrained requests never use this fallback.
 
 The manager rung runs only a tool manager the project configures. An
 activated shell or a binary on `PATH` is evidence of the tool, not of the
