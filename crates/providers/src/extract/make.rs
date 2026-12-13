@@ -111,7 +111,7 @@ fn query_database(dir: &Path, path: &Path, program: &Path) -> anyhow::Result<Has
     let mut child = std::process::Command::new(program)
         .args(["--print-data-base", "--question", "--no-print-directory"])
         .arg("--file")
-        .arg(path)
+        .arg(path.strip_prefix(dir).unwrap_or(path))
         .args(["--file", "-"])
         .env("LC_ALL", "C")
         .current_dir(dir)
@@ -148,11 +148,18 @@ fn parse_database(output: &str) -> anyhow::Result<HashSet<String>> {
         .context("make's target database was incomplete")?;
     let mut names = HashSet::new();
     let mut not_target = false;
+    let mut in_recipe = false;
     for line in files.lines() {
-        if line == "# Not a target:" {
-            not_target = true;
-        } else if line.is_empty() {
+        if line.is_empty() {
             not_target = false;
+            in_recipe = false;
+        } else if in_recipe {
+            continue;
+        } else if line.starts_with("#  recipe to execute (") {
+            // Recipes can use a non-tab prefix. Make prints them last in each record.
+            in_recipe = true;
+        } else if line == "# Not a target:" {
+            not_target = true;
         } else if !line.starts_with(['#', '\t', ' ']) {
             if !not_target && let Some(colon) = rule_colon(line) {
                 let name = line[..colon].trim();
@@ -460,6 +467,40 @@ mod tests {
                 ("included".into(), None),
             ]
         );
+    }
+
+    #[test]
+    fn database_query_accepts_a_relative_working_directory() {
+        let Some(make) = gnu_make() else {
+            return;
+        };
+        let temp = tempfile::tempdir_in(".").unwrap();
+        let dir = Path::new(temp.path().file_name().unwrap());
+        let path = dir.join("Makefile");
+        fs::write(&path, "include included.mk\n").unwrap();
+        fs::write(dir.join("included.mk"), "included:\n").unwrap();
+        assert!(
+            query_database(dir, &path, &make)
+                .unwrap()
+                .contains("included")
+        );
+    }
+
+    #[test]
+    fn database_query_ignores_recipes_with_custom_prefixes() {
+        let Some(make) = gnu_make() else {
+            return;
+        };
+        let dir = TempDir::new("make-custom-recipe-prefix");
+        let path = dir.path().join("Makefile");
+        fs::write(&path, "include included.mk\n").unwrap();
+        fs::write(
+            dir.path().join("included.mk"),
+            ".RECIPEPREFIX = >\nreal:\n>echo phantom: text\n",
+        )
+        .unwrap();
+        let names = query_database(dir.path(), &path, &make).unwrap();
+        assert_eq!(names, HashSet::from(["real".to_owned()]));
     }
 
     #[test]
