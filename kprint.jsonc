@@ -66,7 +66,7 @@
 		"https://plugins.dprint.dev/kjanat/sortpackagejson-0.2.1.wasm",
 		"https://plugins.dprint.dev/kjanat/svg-v0.4.1.wasm",
 		"npm:@dprint/dockerfile@0.11.0",
-		"npm:@dprint/json@0.25.0",
+		"npm:@dprint/json@0.28.3",
 		"npm:@dprint/markdown@0.24.0",
 		"npm:@dprint/typescript@0.96.1",
 		"npm:dprint-plugin-malva@0.16.2",
