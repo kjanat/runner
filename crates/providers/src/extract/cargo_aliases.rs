@@ -41,6 +41,15 @@ pub struct ExtractedAlias {
     /// `cargo {tokens...}`. Empty array forms (which cargo would reject)
     /// are filtered out before this point.
     pub expansion: Vec<String>,
+    /// The config that declares this alias, before recursive expansion.
+    /// Implicit Cargo aliases and built-in commands have no declaring config.
+    pub source: Option<PathBuf>,
+}
+
+#[derive(Debug)]
+struct AliasDefinition {
+    tokens: Vec<String>,
+    source: Option<PathBuf>,
 }
 
 impl ExtractedAlias {
@@ -95,12 +104,13 @@ fn pick_config_in(dir: &Path) -> Option<PathBuf> {
 /// Resolve `$CARGO_HOME`, falling back to the platform default
 /// (`~/.cargo`) when unset.
 fn cargo_home() -> Option<PathBuf> {
-    if let Ok(value) = std::env::var("CARGO_HOME")
-        && !value.is_empty()
-    {
-        return Some(PathBuf::from(value));
-    }
-    std::env::home_dir().map(|home| home.join(".cargo"))
+    let home = std::env::var_os("CARGO_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::home_dir().map(|home| home.join(".cargo")))?;
+    // `absolute` alone retains `..`, which could make an external home
+    // look like a child of the project during source-origin comparisons.
+    Some(home.canonicalize().unwrap_or(home))
 }
 
 /// Extract merged + recursion-expanded aliases starting at `dir`.
@@ -126,7 +136,7 @@ pub fn find_anchor(root: &Path) -> Option<PathBuf> {
     })
 }
 
-fn find_member_anchor(dir: &Path) -> Option<PathBuf> {
+fn find_local_anchor(dir: &Path) -> Option<PathBuf> {
     find_configs(dir)
         .into_iter()
         .find(|config| config.starts_with(dir))
@@ -134,19 +144,6 @@ fn find_member_anchor(dir: &Path) -> Option<PathBuf> {
             let cargo_toml = dir.join("Cargo.toml");
             cargo_toml.is_file().then_some(cargo_toml)
         })
-}
-
-fn aliases_defined_in(dir: &Path) -> anyhow::Result<HashSet<String>> {
-    let mut names = HashSet::new();
-    for config in find_configs(dir)
-        .iter()
-        .filter(|config| config.starts_with(dir))
-    {
-        let aliases =
-            read_alias_table(config).with_context(|| format!("reading {}", config.display()))?;
-        names.extend(aliases.into_keys());
-    }
-    Ok(names)
 }
 
 fn is_cargo_default(alias: &ExtractedAlias) -> bool {
@@ -159,8 +156,8 @@ fn is_cargo_default(alias: &ExtractedAlias) -> bool {
 /// and produce a single alias table where deeper entries win, built-in
 /// aliases fill names no user alias takes, and built-in commands stay
 /// themselves.
-fn merge_alias_tables(paths: &[PathBuf]) -> anyhow::Result<HashMap<String, Vec<String>>> {
-    let mut merged: HashMap<String, Vec<String>> = HashMap::new();
+fn merge_alias_tables(paths: &[PathBuf]) -> anyhow::Result<HashMap<String, AliasDefinition>> {
+    let mut merged = HashMap::new();
 
     // Walk shallow → deep so deeper writes overwrite shallower ones.
     for path in paths.iter().rev() {
@@ -173,18 +170,33 @@ fn merge_alias_tables(paths: &[PathBuf]) -> anyhow::Result<HashMap<String, Vec<S
                     path.display()
                 );
             };
-            merged.insert(name, tokens);
+            merged.insert(
+                name,
+                AliasDefinition {
+                    tokens,
+                    source: Some(path.clone()),
+                },
+            );
         }
     }
 
     for (name, expansion) in BUILTINS {
         merged
             .entry((*name).to_string())
-            .or_insert_with(|| vec![(*expansion).to_string()]);
+            .or_insert_with(|| AliasDefinition {
+                tokens: vec![(*expansion).to_string()],
+                source: None,
+            });
     }
 
     for (_, canonical) in BUILTINS {
-        merged.insert((*canonical).to_string(), vec![(*canonical).to_string()]);
+        merged.insert(
+            (*canonical).to_string(),
+            AliasDefinition {
+                tokens: vec![(*canonical).to_string()],
+                source: None,
+            },
+        );
     }
 
     Ok(merged)
@@ -226,25 +238,26 @@ fn tokenize(value: &AliasValue) -> Option<Vec<String>> {
 
 /// Expand every alias's head token recursively until it bottoms out at a
 /// non-alias or hits the cycle/depth guard. Returns sorted by name.
-fn expand_all(map: &HashMap<String, Vec<String>>) -> Vec<ExtractedAlias> {
+fn expand_all(map: &HashMap<String, AliasDefinition>) -> Vec<ExtractedAlias> {
     let mut out: Vec<ExtractedAlias> = map
         .iter()
-        .map(|(name, tokens)| ExtractedAlias {
+        .map(|(name, definition)| ExtractedAlias {
             name: name.clone(),
-            expansion: expand_chain(tokens.clone(), map),
+            expansion: expand_chain(definition.tokens.clone(), map),
+            source: definition.source.clone(),
         })
         .collect();
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out
 }
 
-fn expand_chain(mut tokens: Vec<String>, map: &HashMap<String, Vec<String>>) -> Vec<String> {
+fn expand_chain(mut tokens: Vec<String>, map: &HashMap<String, AliasDefinition>) -> Vec<String> {
     let mut visited: HashSet<String> = HashSet::new();
     for _ in 0..MAX_EXPANSION_DEPTH {
         let Some(head) = tokens.first().cloned() else {
             return tokens;
         };
-        let Some(expansion) = map.get(&head) else {
+        let Some(definition) = map.get(&head) else {
             return tokens;
         };
         // Canonical subcommands are self-entries (`run → [run]`), so the
@@ -254,7 +267,7 @@ fn expand_chain(mut tokens: Vec<String>, map: &HashMap<String, Vec<String>>) -> 
         if !visited.insert(head) {
             return tokens;
         }
-        let mut next = expansion.clone();
+        let mut next = definition.tokens.clone();
         next.extend(tokens.drain(1..));
         tokens = next;
     }
@@ -272,24 +285,22 @@ pub fn tasks(
     let root = runner_core::plan::scope_dir(tree, &present.scope);
     let warn = |e: anyhow::Error| runner_core::Warning::about(present.provider, format!("{e:#}"));
     let extracted = extract_tasks(&root).map_err(warn)?;
-    let (anchor, own) = match present.scope {
-        runner_core::Scope::Root => (find_anchor(&root), None),
-        runner_core::Scope::Member { .. } => (
-            find_member_anchor(&root),
-            Some(aliases_defined_in(&root).map_err(warn)?),
-        ),
-    };
+    let anchor = find_local_anchor(&root);
     Ok(extracted
         .into_iter()
         .filter(|entry| {
-            own.as_ref()
-                .is_none_or(|own| is_cargo_default(entry) || own.contains(&entry.name))
+            present.scope == runner_core::Scope::Root
+                || is_cargo_default(entry)
+                || entry
+                    .source
+                    .as_ref()
+                    .is_none_or(|source| source.starts_with(&root))
         })
         .map(|entry| {
             let expansion = entry.display_command();
             let mut task = super::task(present, entry.name, None);
             task.alias_of = (expansion != task.name).then_some(expansion);
-            task.detail.source.clone_from(&anchor);
+            task.detail.source = entry.source.or_else(|| anchor.clone());
             task
         })
         .collect::<Vec<_>>()
@@ -373,9 +384,15 @@ mod tests {
 
         let merged = merge_alias_tables(&[dir.path().join(".cargo").join("config.toml")]).unwrap();
 
-        assert_eq!(merged.get("b").unwrap(), &vec!["check".to_string()]);
-        assert_eq!(merged.get("t").unwrap(), &vec!["test".to_string()]);
-        assert_eq!(merged.get("test").unwrap(), &vec!["test".to_string()]);
+        assert_eq!(merged["b"].tokens, ["check"]);
+        assert_eq!(merged["t"].tokens, ["test"]);
+        assert_eq!(merged["test"].tokens, ["test"]);
+        assert_eq!(
+            merged["b"].source,
+            Some(dir.path().join(".cargo/config.toml"))
+        );
+        assert_eq!(merged["t"].source, None);
+        assert_eq!(merged["test"].source, None);
     }
 
     #[test]
@@ -401,19 +418,91 @@ mod tests {
         ];
         let merged = merge_alias_tables(&configs).unwrap();
 
-        assert_eq!(merged.get("l").unwrap(), &vec!["clippy", "--all-targets"]);
+        assert_eq!(merged["l"].tokens, ["clippy", "--all-targets"]);
+        assert_eq!(merged["l"].source, Some(configs[0].clone()));
+    }
+
+    #[test]
+    fn expanded_aliases_keep_their_declaring_config() {
+        let dir = TempDir::new("cargo-aliases-provenance");
+        let project = dir.path().join("project");
+        fs::create_dir_all(project.join(".cargo")).unwrap();
+        fs::create_dir_all(dir.path().join(".cargo")).unwrap();
+        let external = dir.path().join(".cargo/config.toml");
+        let local = project.join(".cargo/config.toml");
+        fs::write(&external, "[alias]\nlint = 'clippy'\ncheck_all = 'check'\n").unwrap();
+        fs::write(
+            &local,
+            "[alias]\nproject_lint = 'lint --all-targets'\ncheck_all = 'test --workspace'\n",
+        )
+        .unwrap();
+
+        let aliases = extract_tasks(&project).unwrap();
+        let alias = |name| aliases.iter().find(|alias| alias.name == name).unwrap();
+        assert_eq!(alias("lint").source.as_ref(), Some(&external));
+        assert_eq!(alias("lint").expansion, ["clippy"]);
+        assert_eq!(alias("project_lint").source.as_ref(), Some(&local));
+        assert_eq!(alias("project_lint").expansion, ["clippy", "--all-targets"]);
+        assert_eq!(alias("check_all").source.as_ref(), Some(&local));
+        assert_eq!(alias("check_all").expansion, ["test", "--workspace"]);
+    }
+
+    #[test]
+    fn external_aliases_do_not_supply_the_builtin_anchor() {
+        let dir = TempDir::new("cargo-aliases-builtin-anchor");
+        let root = dir.path().join("project");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(dir.path().join(".cargo")).unwrap();
+        let external = dir.path().join(".cargo/config.toml");
+        let manifest = root.join("Cargo.toml");
+        fs::write(&external, "[alias]\nlint = 'clippy'\n").unwrap();
+        fs::write(&manifest, "[package]\nname = 'project'\n").unwrap();
+        let tree = runner_core::Tree {
+            cwd: root.clone(),
+            root,
+            members: vec![],
+        };
+        let present = runner_core::Present {
+            provider: runner_core::ProviderId::Cargo,
+            scope: runner_core::Scope::Root,
+            version: None,
+            bin_dirs: vec![],
+            because: vec![],
+        };
+        let tasks = tasks(&present, &tree).unwrap().tasks;
+        let source = |name| {
+            tasks
+                .iter()
+                .find(|task| task.name == name)
+                .unwrap()
+                .detail
+                .source
+                .as_ref()
+        };
+        assert_eq!(source("lint"), Some(&external));
+        assert_eq!(source("build"), Some(&manifest));
+        assert_eq!(source("b"), Some(&manifest));
     }
 
     #[test]
     fn expand_chain_resolves_recursive_aliases() {
         let mut map = HashMap::new();
-        map.insert("rr".into(), vec!["run".into(), "--release".into()]);
+        map.insert(
+            "rr".into(),
+            AliasDefinition {
+                tokens: vec!["run".into(), "--release".into()],
+                source: None,
+            },
+        );
         map.insert(
             "recursive_example".into(),
-            vec!["rr".into(), "--example".into(), "recursions".into()],
+            AliasDefinition {
+                tokens: vec!["rr".into(), "--example".into(), "recursions".into()],
+                source: None,
+            },
         );
 
-        let expanded = expand_chain(map["recursive_example"].clone(), &map);
+        let expanded = expand_chain(map["recursive_example"].tokens.clone(), &map);
 
         assert_eq!(expanded, ["run", "--release", "--example", "recursions"]);
     }
@@ -421,9 +510,15 @@ mod tests {
     #[test]
     fn expand_chain_breaks_self_referential_cycles() {
         let mut map = HashMap::new();
-        map.insert("loop".into(), vec!["loop".into(), "--flag".into()]);
+        map.insert(
+            "loop".into(),
+            AliasDefinition {
+                tokens: vec!["loop".into(), "--flag".into()],
+                source: None,
+            },
+        );
 
-        let expanded = expand_chain(map["loop"].clone(), &map);
+        let expanded = expand_chain(map["loop"].tokens.clone(), &map);
 
         // First substitution swaps `loop` for itself; the cycle guard kicks
         // in before infinite append. We tolerate whatever finite stop state
@@ -458,6 +553,7 @@ mod tests {
                 "-D".into(),
                 "warnings".into(),
             ],
+            source: None,
         };
 
         assert_eq!(alias.display_command(), "clippy --all-targets -D warnings");
@@ -468,6 +564,7 @@ mod tests {
         let alias = ExtractedAlias {
             name: "x".into(),
             expansion: vec!["run".into(), "--".into(), "a b".into()],
+            source: None,
         };
 
         let rendered = alias.display_command();
@@ -483,7 +580,7 @@ mod tests {
         fs::create_dir_all(root.join(".cargo")).unwrap();
         fs::write(
             root.join(".cargo").join("config.toml"),
-            "[alias]\nbb = \"build\"\nt = \"test --workspace\"\n",
+            "[alias]\nb = \"build\"\nbb = \"build\"\nt = \"test --workspace\"\n",
         )
         .unwrap();
         fs::create_dir_all(member_dir.join(".cargo")).unwrap();
@@ -556,5 +653,11 @@ mod tests {
             Some(member_dir.join(".cargo").join("config.toml").as_path())
         );
         assert!(!member_tasks.iter().any(|task| task.name == "bb"));
+        let builtin = member_tasks.iter().find(|task| task.name == "b").unwrap();
+        assert_eq!(builtin.alias_of.as_deref(), Some("build"));
+        assert_eq!(
+            builtin.detail.source.as_deref(),
+            Some(root.join(".cargo/config.toml").as_path())
+        );
     }
 }

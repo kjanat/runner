@@ -652,9 +652,10 @@ env     = { NODE_ENV = "production" }
 [tasks.build.output]
 timing = false
 
-# Keys layer from least to most specific: `site` (every task by that name),
-# `package.json:site` (that source), `rfc:site` (workspace member `rfc`),
-# `rfc:package.json#site` (the name `doctor --json` prints).
+# Root task keys layer from `site` to `package.json:site` to
+# `root:package.json#site`. They do not apply to workspace members.
+# Member task keys layer from `rfc:site` to `rfc:package.json#site`
+# (the fully qualified name `doctor --json` prints).
 [tasks."rfc:site".output.task]
 stdout = false
 ```
@@ -805,6 +806,11 @@ Member tasks run in the member's directory through the package manager the
 root resolves to. `doctor --json` and `why --json` address every task as
 `<scope>:<source>#<task>` with `scope` being `root` or the member name, and
 that form works from any directory in the workspace.
+
+Cargo aliases inherited from a parent directory or `$CARGO_HOME` stay available,
+but project tasks win name conflicts before the normal source priorities apply.
+Use `runner run cargo:<name>` to select an inherited alias explicitly. `runner why`
+shows each alias's declaring config and whether its origin is `project` or `external`.
 
 <details>
 <summary><i>Support notes</i></summary>

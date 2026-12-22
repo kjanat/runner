@@ -436,7 +436,7 @@ fn dispatch_plan(
     } else {
         spelled.as_deref().unwrap_or(&ran)
     };
-    print_dispatch_arrow(overrides, task_name, &label, arrow_name, args);
+    print_dispatch_arrow(overrides, &task_key, &label, arrow_name, args);
     let mut cmd = runner_core::execute::command(&plan)?;
     let (stdout, stderr) = overrides.task_streams_for(&task_key);
     crate::commands::print_output_explain(overrides, &task_key);
