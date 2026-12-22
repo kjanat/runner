@@ -39,7 +39,7 @@
   "overrides": {
     "dry_run": false,
     "download": {
-      "value": true,
+      "value": false,
       "explicit": false
     },
     "failure_policy": "wait",

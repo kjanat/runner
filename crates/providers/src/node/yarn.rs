@@ -114,6 +114,12 @@ const CLASSIC: Capabilities = Capabilities {
 };
 
 const BERRY: Capabilities = Capabilities {
+    tool_exec: Some(ExecCap {
+        program: None,
+        argv: t!["dlx", Name, Args],
+        reach: Reach::Network,
+        accepts: NameShape::BARE.union(NameShape::VERSIONED),
+    }),
     package_exec: Some(ExecCap {
         program: None,
         argv: t!["dlx", "--package", Package, Name, Args],

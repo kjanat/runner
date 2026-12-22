@@ -36,6 +36,12 @@ pub const PROVIDER: Provider = Provider {
         Signal::Probe("node"),
     ],
     caps: Capabilities {
+        tool_exec: Some(ExecCap {
+            program: Some("npx"),
+            argv: t![Name, Args],
+            reach: Reach::Network,
+            accepts: NameShape::BARE.union(NameShape::VERSIONED),
+        }),
         package_exec: Some(ExecCap {
             program: Some("npx"),
             argv: t!["--package", Package, "--", Name, Args],

@@ -178,6 +178,15 @@ fn task_candidates() -> Vec<CompletionCandidate> {
     task_candidates_from(&ctx.tasks, ctx.current_member().map(std::sync::Arc::as_ref))
 }
 
+/// At either binary's command position, `x` names package execution. Its
+/// same-named project task remains available through the qualified candidate.
+fn command_task_candidates() -> Vec<CompletionCandidate> {
+    task_candidates()
+        .into_iter()
+        .filter(|candidate| candidate.get_value() != "x")
+        .collect()
+}
+
 fn completion_dir() -> std::io::Result<PathBuf> {
     let cwd = std::env::current_dir()?;
     let argv: Vec<std::ffi::OsString> = std::env::args_os().collect();
@@ -276,10 +285,11 @@ fn global_value_flags() -> Vec<String> {
 /// knows how many leading bare words to walk past.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TaskPosition {
-    /// The `run` alias binary: the first bare word is the task.
+    /// The `run` alias binary: the first bare word is the task, unless `x`
+    /// introduces a package execution command.
     First,
-    /// `runner run <task>`: the first bare word is the `run`/`r` subcommand
-    /// token and the second is the task. Any other subcommand declines.
+    /// `runner run <task>` or `runner x <package>`: the first bare word is
+    /// the `run`/`r`/`x` subcommand. Any other subcommand declines.
     AfterRunSubcommand,
 }
 
@@ -303,7 +313,7 @@ pub(crate) fn forward_args_after_task(
     position: TaskPosition,
 ) -> Option<Vec<std::ffi::OsString>> {
     let value_flags = global_value_flags();
-    let mut want_subcommand = position == TaskPosition::AfterRunSubcommand;
+    let mut head = Some(position);
     let mut index = 1;
 
     while index < argv.len() {
@@ -319,13 +329,16 @@ pub(crate) fn forward_args_after_task(
             index += 1;
             continue;
         }
-        if want_subcommand {
-            if word != "run" && word != "r" {
-                return None;
+        if let Some(position) = head.take() {
+            match (position, word) {
+                (TaskPosition::First, "x")
+                | (TaskPosition::AfterRunSubcommand, "run" | "r" | "x") => {
+                    index += 1;
+                    continue;
+                }
+                (TaskPosition::AfterRunSubcommand, _) => return None,
+                (TaskPosition::First, _) => {}
             }
-            want_subcommand = false;
-            index += 1;
-            continue;
         }
         let after = index + 1;
         if argv.get(after).is_none_or(|next| next == "--") {
@@ -761,8 +774,9 @@ fn task_candidates_from(
             );
         }
 
-        // For duplicate names, also emit "source:name" qualified form
-        if is_duplicate {
+        // A command named `x` reserves the bare spelling at either binary's
+        // command position, even when only one task source defines it.
+        if is_duplicate || task.name == "x" {
             let qualified = format!("{source_label}:{}", task.name);
             candidates.push(
                 CompletionCandidate::new(qualified)
@@ -785,7 +799,7 @@ fn task_candidates_from(
     disable_version_flag = true,
     styles = HELP_STYLES,
     arg_required_else_help = false,
-    add = SubcommandCandidates::new(task_candidates)
+    add = SubcommandCandidates::new(command_task_candidates)
 )]
 pub(crate) struct Cli {
     /// Global options shared with [`RunAliasCli`].
@@ -913,7 +927,7 @@ pub(crate) struct GlobalOpts {
         long = "package",
         global = true,
         value_name = "NAME",
-        help = "Run <TASK> as the binary npm package <NAME> declares",
+        help = "Execute the named binary from package <NAME>",
         display_order = help_order::PACKAGE,
     )]
     pub package: Option<String>,
@@ -1065,6 +1079,9 @@ pub(crate) enum Command {
         #[command(flatten)]
         mode: ChainModeFlags,
     },
+
+    #[command(about = PACKAGE_EXEC_HELP)]
+    X(PackageExecArgs),
 
     /// List tasks from detected sources
     #[command(alias = "ls")]
@@ -1229,6 +1246,27 @@ pub(crate) enum Command {
     External(Vec<String>),
 }
 
+const PACKAGE_EXEC_HELP: &str = "Run a package binary, downloading it when needed";
+
+/// The explicit package execution command shared by both binaries.
+#[derive(Debug, Args)]
+pub(crate) struct PackageExecArgs {
+    /// Package or binary to execute; use --package to name its package separately.
+    #[arg(value_name = "PACKAGE_OR_BIN")]
+    pub name: String,
+
+    /// Arguments forwarded verbatim to the package binary.
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    pub args: Vec<String>,
+}
+
+/// Commands reserved by the `run` alias; all other names remain task tokens.
+#[derive(Debug, Subcommand)]
+pub(crate) enum RunAliasCommand {
+    #[command(about = PACKAGE_EXEC_HELP)]
+    X(PackageExecArgs),
+}
+
 /// Actions under `runner config`.
 #[derive(Debug, Clone, Copy, Subcommand)]
 pub(crate) enum ConfigAction {
@@ -1257,20 +1295,26 @@ pub(crate) enum ConfigAction {
     about = "Run or exec a task via the detected package manager",
     help_template = "{about-with-newline}{before-help}{usage-heading} {usage}\n\n{all-args}{after-help}",
     after_help = concat!(
+        "Use ", cyan!("run x <package> [args...]"), " to execute a package binary.\n",
+        "Use ", cyan!("run -- x"), " or a source-qualified name for a project task named x.\n",
         "Use a help or version flag before a task for this binary's own output.\n",
         "Combining a version selector with ", cyan!("-q"), "/", cyan!("--quiet"), " selects concise output.\n",
         "After a task name they are forwarded to the task instead (use ", cyan!("--"), " to force forwarding).",
     ),
     styles = HELP_STYLES,
     arg_required_else_help = false,
+    disable_help_subcommand = true,
     disable_version_flag = true,
 )]
 pub(crate) struct RunAliasCli {
     #[command(flatten)]
     pub global: GlobalOpts,
 
+    #[command(subcommand)]
+    pub command: Option<RunAliasCommand>,
+
     /// Task name or command. When omitted, prints project info.
-    #[arg(add = ArgValueCandidates::new(task_candidates))]
+    #[arg(add = ArgValueCandidates::new(command_task_candidates))]
     pub task: Option<String>,
 
     #[arg(
@@ -1426,6 +1470,48 @@ mod tests {
             )
             .expect("delimiter inserted"),
             ["runner", "run", "tsc", "--", "-p", "x"],
+        );
+    }
+
+    #[test]
+    fn package_execution_delimits_after_the_package_for_both_binaries() {
+        for (binary, position) in [
+            ("runner", TaskPosition::AfterRunSubcommand),
+            ("run", TaskPosition::First),
+        ] {
+            assert_eq!(
+                forwarded(
+                    &[binary, "x", "--pm", "bun", "tsc", "-p", "tsconfig.json"],
+                    position
+                )
+                .unwrap(),
+                [
+                    binary,
+                    "x",
+                    "--pm",
+                    "bun",
+                    "tsc",
+                    "--",
+                    "-p",
+                    "tsconfig.json"
+                ],
+            );
+            assert_eq!(
+                forwarded(&[binary, "x", "x", "--help"], position).unwrap(),
+                [binary, "x", "x", "--", "--help"],
+            );
+        }
+        assert_eq!(
+            forwarded(&["run", "--", "x", "--help"], TaskPosition::First),
+            None
+        );
+        assert_eq!(
+            forwarded(
+                &["runner", "run", "x", "--help"],
+                TaskPosition::AfterRunSubcommand
+            )
+            .unwrap(),
+            ["runner", "run", "x", "--", "--help"],
         );
     }
 
@@ -1650,6 +1736,21 @@ mod tests {
             detail: crate::types::TaskDetail::default(),
             member: None,
         }
+    }
+
+    #[test]
+    fn a_task_named_x_has_a_qualified_completion_even_without_a_conflict() {
+        let tasks = vec![task("x", ProviderId::PackageJson)];
+        let candidates = task_candidates_from(&tasks, None);
+        let names: Vec<_> = candidates
+            .iter()
+            .map(clap_complete::CompletionCandidate::get_value)
+            .collect();
+        assert!(names.contains(&OsStr::new("package.json:x")), "{names:?}");
+        assert!(
+            names.contains(&OsStr::new("x")),
+            "runner run still accepts the bare task: {names:?}"
+        );
     }
 
     fn turbo_passthrough(name: &str) -> Task {

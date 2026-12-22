@@ -47,6 +47,8 @@ pub struct Capabilities {
     pub run_task: Option<RunTaskCap>,
     /// Execute a binary from an explicitly named package.
     pub package_exec: Option<ExecCap>,
+    /// Execute a package's default binary, fetching the package when needed.
+    pub tool_exec: Option<ExecCap>,
     /// Execute a name.
     pub exec: Option<ExecCap>,
     /// Run a source file.
@@ -95,6 +97,7 @@ impl Capabilities {
         run_default: None,
         run_task: None,
         package_exec: None,
+        tool_exec: None,
         exec: None,
         run_file: None,
         test: None,
@@ -241,6 +244,8 @@ pub struct StandInCap {
 pub struct RuntimeCap {
     /// Execute a binary from a selected package on this runtime.
     pub package_exec: Option<Template>,
+    /// Execute a package's default binary on this runtime.
+    pub tool_exec: Option<Template>,
     /// Run a declared task on this runtime.
     pub run_task: Option<Template>,
     /// Execute a name on this runtime.

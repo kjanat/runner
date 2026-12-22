@@ -318,7 +318,7 @@
       ],
       "properties": {
         "explicit": {
-          "description": "Whether a layer set it; otherwise the interactive default applies.",
+          "description": "Whether a layer set it; otherwise network fallbacks are refused.",
           "type": "boolean"
         },
         "value": {
