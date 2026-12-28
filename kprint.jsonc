@@ -72,6 +72,6 @@
 		"npm:dprint-plugin-malva@0.16.2",
 		"npm:dprint-plugin-markup@0.27.5",
 		"npm:dprint-plugin-yaml@0.6.0",
-		"https://plugins.dprint.dev/kjanat/tombi-0.1.1.wasm",
+		"https://plugins.dprint.dev/kjanat/tombi-0.2.1.wasm",
 	],
 }
