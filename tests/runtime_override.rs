@@ -497,6 +497,90 @@ fn runtime_decides_the_bun_test_fallback() {
 }
 
 #[test]
+fn bun_native_commands_use_the_installed_builtins() {
+    if !tool_available("bun") {
+        eprintln!("skipping native command execution: bun is not installed");
+        return;
+    }
+    let proj = TempProject::new("bun-native-commands")
+        .file(
+            "package.json",
+            r#"{"name":"native-commands","private":true}"#,
+        )
+        .file("bun.lock", "")
+        .file("types.ts", "export const answer: number = \"wrong\";\n")
+        .file("format.ts", "export const answer=1;\n")
+        .file(
+            "lint.ts",
+            "export function count() {\n  for (let i = 0; i < 3; i--) {}\n}\n",
+        );
+
+    for (command, args, diagnostic, file) in [
+        ("check", vec!["types.ts"], "TS2322", "types.ts"),
+        (
+            "fmt",
+            vec!["--check", "format.ts"],
+            "needs formatting",
+            "format.ts",
+        ),
+        ("lint", vec!["lint.ts"], "for-direction", "lint.ts"),
+    ] {
+        // The stable Bun 1.4.5 release does not contain lint yet. Match the
+        // tool's actual help, so this also exercises lint on newer builds.
+        let help = Command::new("bun")
+            .args([command, "--no-script", "--help"])
+            .current_dir(proj.path())
+            .output()
+            .expect("bun help");
+        let help_text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&help.stdout),
+            String::from_utf8_lossy(&help.stderr)
+        );
+        if !help.status.success() || !help_text.contains(&format!("Usage: bun {command}")) {
+            eprintln!("skipping {command}: this Bun build has no native command");
+            continue;
+        }
+        let before = std::fs::read(proj.path().join(file)).unwrap();
+        let output = runner_command(proj.path())
+            .env("RUNNER_DOWNLOAD", "false")
+            .arg(command)
+            .args(args)
+            .output()
+            .expect("native command runs");
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.status.code(), Some(1), "{command}: {text}");
+        assert!(text.contains(diagnostic), "{command}: {text}");
+        assert!(
+            text.contains(&format!("→ bun {command}")),
+            "{command}: {text}"
+        );
+        assert_eq!(std::fs::read(proj.path().join(file)).unwrap(), before);
+    }
+
+    std::fs::write(
+        proj.path().join("package.json"),
+        r#"{"name":"native-commands","scripts":{"check":"echo PROJECT_CHECK","fmt":"echo PROJECT_FMT","lint":"echo PROJECT_LINT"}}"#,
+    ).unwrap();
+    for command in ["check", "fmt", "lint"] {
+        let output = runner_command(proj.path())
+            .env("RUNNER_DOWNLOAD", "false")
+            .args([command, "arg with spaces"])
+            .output()
+            .unwrap();
+        assert_stdout_has(
+            &output,
+            &format!("PROJECT_{} arg with spaces", command.to_uppercase()),
+            "project scripts take precedence over native commands",
+        );
+    }
+}
+
+#[test]
 fn a_forced_runtime_outranks_turbo_in_source_selection() {
     // turbo.json outranks package.json at the default tier, so in any
     // turborepo the flag was a guaranteed silent no-op.

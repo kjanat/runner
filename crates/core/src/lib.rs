@@ -30,9 +30,9 @@ pub mod workspace;
 
 pub use capability::{
     BinDirs, BinRuns, BinsCap, Capabilities, CleanCap, Discovery, ExecCap, FileFlagsFn, Frozen,
-    HealthCap, InstallCap, Installed, InstalledBin, Lockfiles, NameShape, PackagesCap,
-    QuietSupport, RunFileCap, RunTaskCap, RuntimeCap, ScriptMechanism, ScriptSupport, Shim,
-    ShimsCap, StandInCap, TaskTable, TestCap, UsageCap, WorkspaceCap,
+    HealthCap, InstallCap, Installed, InstalledBin, Lockfiles, NameShape, NativeCommandCap,
+    PackagesCap, QuietSupport, RunFileCap, RunTaskCap, RuntimeCap, ScriptMechanism, ScriptSupport,
+    Shim, ShimsCap, StandInCap, TaskTable, TestCap, UsageCap, WorkspaceCap,
 };
 pub use cascade::{CASCADE, Cap, Need, Rung};
 pub use env::{EnvLayers, EnvTable, LOADER_HOOKS, project_may_set};

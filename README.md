@@ -475,6 +475,20 @@ A task that resolves back to itself through a nested `runner`/`run` is
 refused with the cycle it found (`package.json:tsc -> package.json:tsc`)
 instead of spawning copies of itself.
 
+### Native Bun commands
+
+When Bun is the selected package manager or runtime, `run check`, `run fmt`,
+and `run lint` invoke Bun's native commands after project tasks and installed
+dependencies, before host executables. Arguments pass through unchanged:
+`run fmt --check src` runs `bun fmt --no-script --check src`. The `--no-script`
+flag keeps this fallback native; a project task with the same name still wins
+at the task step. These commands require a Bun build that provides them:
+Bun 1.4.5 has `check` and `fmt`, while `lint` is available in the 1.4.6 canary.
+An unsupported command reports Bun's error without fetching a package.
+See Bun's [check](https://bun.com/docs/runtime/check),
+[fmt](https://bun.com/docs/format), and [lint](https://bun.com/docs/lint)
+references for their flags.
+
 ### Runtime
 
 `--pm` says who installs and who invokes a script. `--runtime` says what the
@@ -804,6 +818,10 @@ mise.toml / .mise.toml
 Cargo aliases from .cargo/config.toml
 pyproject.toml [project.scripts] (run via uv / poetry / pipenv)
 ```
+
+Mise tasks with automatic outputs stay discoverable alongside tasks with explicit
+output paths. `runner why <task>` reports the automatic completion stamp separately
+from file paths; `--json` exposes it as `outputs_auto: true`.
 
 It also understands monorepo/workspace context from:
 
