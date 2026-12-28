@@ -70,7 +70,7 @@
 		"npm:@dprint/markdown@0.31.1",
 		"npm:@dprint/typescript@0.104.2",
 		"npm:dprint-plugin-malva@0.16.2",
-		"npm:dprint-plugin-markup@0.27.5",
+		"npm:dprint-plugin-markup@0.28.0",
 		"npm:dprint-plugin-yaml@0.6.0",
 		"https://plugins.dprint.dev/kjanat/tombi-0.1.1.wasm",
 	],
