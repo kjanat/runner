@@ -526,6 +526,12 @@ struct WhyRank {
     dispatcher: Option<&'static str>,
     #[schemars(description = "The source's position in its dispatcher's sources.")]
     dispatch_order: Option<usize>,
+    #[schemars(
+        description = "Whether the task is defined in the project or inherited from external \
+                       configuration. Project tasks rank first, before source priority.",
+        extend("enum" = ["project", "external"])
+    )]
+    origin: &'static str,
     #[schemars(description = "The source's own task priority.")]
     priority: u8,
 }
@@ -709,11 +715,16 @@ fn match_report<'a>(selector: &'a str, task: &Task, rank: Option<&TaskRank>) -> 
                 "runtime"
             }),
             dispatch_order: (rank.dispatch_order != usize::MAX).then_some(rank.dispatch_order),
+            origin: task_origin(rank),
             priority: rank.priority,
         }),
         is_alias: task.alias_of.is_some(),
         passthrough_to: task.passthrough_to.map(Named::label),
     }
+}
+
+const fn task_origin(rank: &TaskRank) -> &'static str {
+    if rank.external { "external" } else { "project" }
 }
 
 fn decision_report(
@@ -873,12 +884,13 @@ fn print_candidates(ranked: &Ranked<'_>) {
             .as_ref()
             .map_or(String::new(), |member| format!(" ({})", member.label));
         println!(
-            "  {} {}{} [tier={}, dispatch={}, priority={}]{}{}",
+            "  {} {}{} [tier={}, dispatch={}, origin={}, priority={}]{}{}",
             "·".dimmed(),
             c.source.label().bold(),
             scope_tag,
             rank.tier,
             shown(rank.dispatch_order),
+            task_origin(rank),
             rank.priority,
             alias_tag,
             passthrough_tag,

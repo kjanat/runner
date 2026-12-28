@@ -355,6 +355,25 @@ fn why_explains_a_bare_name_two_members_define() {
 }
 
 #[test]
+fn root_task_tables_cannot_change_an_ambiguous_member_selection() {
+    for key in ["site", "package.json:site"] {
+        let ws = workspace("root-config-ambiguous").file(
+            "runner.toml",
+            &format!("[tasks.\"{key}\"]\nsource = 'make'\n"),
+        );
+        let output = runner_in(ws.path(), &["why", "site", "--json"]);
+        assert!(!output.status.success());
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            report["decision"]["strategy"], "ambiguous",
+            "{key}: {report}"
+        );
+        assert_eq!(report["selected"], serde_json::Value::Null);
+        assert_eq!(report["candidates"].as_array().map(Vec::len), Some(2));
+    }
+}
+
+#[test]
 fn why_prints_the_ambiguity_refusal_on_stderr() {
     let ws = workspace("why-ambiguous-human");
 

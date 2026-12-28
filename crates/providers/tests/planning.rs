@@ -3175,7 +3175,7 @@ fn an_explicit_source_choice_runs_its_own_program() {
 }
 
 #[test]
-fn task_environment_keys_follow_the_documented_spellings() {
+fn task_environment_keys_stay_in_the_selected_scope() {
     let fixture = Fixture::new();
     let member_dir = fixture.0.root.join("rfc");
     std::fs::create_dir_all(&member_dir).unwrap();
@@ -3199,6 +3199,7 @@ fn task_environment_keys_follow_the_documented_spellings() {
     for (key, value) in [
         ("site", "bare"),
         ("package.json:site", "source"),
+        ("root:package.json#site", "root-fqn"),
         ("rfc:site", "member"),
         ("rfc:package.json#site", "fqn"),
         ("package.json#site", "undocumented"),
@@ -3229,13 +3230,37 @@ fn task_environment_keys_follow_the_documented_spellings() {
         .iter()
         .map(|(key, value)| format!("{}={}", key.to_string_lossy(), value.to_string_lossy()))
         .collect();
+    assert_eq!(env, ["RFC_SITE=member", "RFC_PACKAGE_JSON_SITE=fqn"]);
+
+    task.scope = Scope::Root;
+    let present = fixture.present(ProviderId::Npm);
+    let project = Project {
+        present: vec![present.clone()],
+        ..Project::default()
+    };
+    let plan = plan_with(
+        &tree,
+        &project,
+        &policy,
+        &present,
+        &Op::Run {
+            task: &task,
+            args: &[],
+        },
+        &REGISTRY,
+    )
+    .unwrap();
+    let env: Vec<String> = plan
+        .env
+        .iter()
+        .map(|(key, value)| format!("{}={}", key.to_string_lossy(), value.to_string_lossy()))
+        .collect();
     assert_eq!(
         env,
         [
             "SITE=bare",
             "PACKAGE_JSON_SITE=source",
-            "RFC_SITE=member",
-            "RFC_PACKAGE_JSON_SITE=fqn",
+            "ROOT_PACKAGE_JSON_SITE=root-fqn",
         ]
     );
 }
@@ -3288,5 +3313,82 @@ fn yarn_script_policy_env_overrides_project_env() {
             .map(|(_, value)| value.to_str().unwrap())
             .collect();
         assert_eq!(values, [expected], "{scripts:?}");
+    }
+}
+
+#[test]
+fn project_tasks_outrank_external_aliases_before_source_priority() {
+    let fixture = Fixture::new();
+    let mut mise = named_task(ProviderId::Mise, "lint");
+    mise.detail.source = Some(fixture.0.root.join("mise.toml"));
+    let external = fixture.0.root.parent().unwrap().join(".cargo/config.toml");
+    let local = fixture.0.root.join(".cargo/config.toml");
+    for (source, winner) in [
+        (Some(external), ProviderId::Mise),
+        (Some(local), ProviderId::Cargo),
+        (None, ProviderId::Cargo),
+    ] {
+        let mut cargo = named_task(ProviderId::Cargo, "lint");
+        cargo.alias_of = Some("clippy".into());
+        cargo.detail.source = source.clone();
+        let project = Project {
+            tasks: vec![cargo, mise.clone()],
+            ..Project::default()
+        };
+        let policy = Policy::default();
+        let cascade = Cascade {
+            tree: &fixture.0,
+            project: &project,
+            policy: &policy,
+            registry: &REGISTRY,
+            builtins: &[],
+            dep: None,
+            confirm: None,
+        };
+        let ranked = runner_core::ranked_tasks(&cascade, "lint").unwrap();
+        assert_eq!(ranked[0].0.source, winner, "{source:?}");
+        assert!(!ranked[0].1.external, "{source:?}");
+        assert_eq!(ranked[1].1.external, winner == ProviderId::Mise);
+        if winner == ProviderId::Mise {
+            assert!(ranked[0].1.priority > ranked[1].1.priority);
+        }
+    }
+}
+
+#[test]
+fn external_aliases_remain_available_alone_and_when_explicitly_chosen() {
+    let fixture = Fixture::new();
+    let mut cargo = named_task(ProviderId::Cargo, "lint");
+    cargo.detail.source = Some(fixture.0.root.parent().unwrap().join(".cargo/config.toml"));
+    let mut unique = cargo.clone();
+    unique.name = "external-only".into();
+    let project = Project {
+        tasks: vec![cargo, named_task(ProviderId::Mise, "lint"), unique],
+        ..Project::default()
+    };
+    let mut policy = Policy::default();
+    for token in [
+        "external-only",
+        "cargo:lint",
+        "root:cargo-alias#lint",
+        "lint",
+    ] {
+        if token == "lint" {
+            policy.source = Some(runner_core::Choice {
+                id: ProviderId::Cargo,
+                from: runner_core::Layer::Cli,
+            });
+        }
+        let cascade = Cascade {
+            tree: &fixture.0,
+            project: &project,
+            policy: &policy,
+            registry: &REGISTRY,
+            builtins: &[],
+            dep: None,
+            confirm: None,
+        };
+        let task = runner_core::select(&cascade, token).unwrap().unwrap();
+        assert_eq!(task.source, ProviderId::Cargo, "{token}");
     }
 }
