@@ -2,7 +2,6 @@
 //! `runner.toml`.
 
 use std::collections::BTreeMap;
-use std::io::IsTerminal as _;
 
 use anyhow::{Result, anyhow};
 
@@ -38,14 +37,6 @@ pub(crate) struct Invocation {
     pub group_active: bool,
 }
 
-/// Whether the invocation can put a question to the user.
-fn interactive() -> bool {
-    std::io::stdin().is_terminal()
-        && std::io::stderr().is_terminal()
-        && !actions_rs::env::is_github_actions()
-        && !actions_rs::env::is_ci()
-}
-
 impl ResolutionOverrides {
     /// Resolve every setting.
     ///
@@ -75,16 +66,7 @@ impl ResolutionOverrides {
                 path: loaded.path.clone(),
             })
         };
-        let project_runtime = file
-            .and_then(|file| file.runtime.javascript.as_deref())
-            .and_then(|raw| {
-                label(
-                    &mut issues,
-                    ["runtime", "javascript"].into(),
-                    raw,
-                    crate::provider::parse_js_runtime,
-                )
-            });
+        let (project_source, project_runtime) = project_choices(file, &mut issues);
         let tasks = file.map_or_else(Default::default, |file| task_choices(file, &mut issues));
         let quiet_level = invocation
             .quiet
@@ -108,10 +90,18 @@ impl ResolutionOverrides {
                 origin: OverrideOrigin::from(origin),
             }),
             package: invocation.package.clone(),
-            source: invocation.source.map(|(source, origin)| SourceOverride {
-                source,
-                origin: OverrideOrigin::from(origin),
-            }),
+            source: invocation
+                .source
+                .map(|(source, origin)| SourceOverride {
+                    source,
+                    origin: OverrideOrigin::from(origin),
+                })
+                .or_else(|| {
+                    Some(SourceOverride {
+                        source: project_source?,
+                        origin: project_origin()?,
+                    })
+                }),
             runtime: invocation
                 .runtime
                 .map(|(runtime, origin)| RuntimeOverride {
@@ -167,6 +157,44 @@ impl ResolutionOverrides {
     }
 }
 
+/// The project's task source and JavaScript runtime, without invocation pins.
+fn project_choices(
+    file: Option<&RunnerConfig>,
+    issues: &mut Vec<DetectionWarning>,
+) -> (Option<ProviderId>, Option<ProviderId>) {
+    let Some(file) = file else {
+        return (None, None);
+    };
+    let source =
+        source_setting(file.source.as_deref(), file.runner.as_deref()).and_then(|(key, raw)| {
+            label(
+                issues,
+                [key].into(),
+                raw,
+                crate::provider::parse_task_source,
+            )
+        });
+    let runtime = file.runtime.javascript.as_deref().and_then(|raw| {
+        label(
+            issues,
+            ["runtime", "javascript"].into(),
+            raw,
+            crate::provider::parse_js_runtime,
+        )
+    });
+    (source, runtime)
+}
+
+/// The canonical spelling wins over its legacy alias within one table.
+fn source_setting<'a>(
+    source: Option<&'a str>,
+    runner: Option<&'a str>,
+) -> Option<(&'static str, &'a str)> {
+    source
+        .map(|raw| ("source", raw))
+        .or_else(|| runner.map(|raw| ("runner", raw)))
+}
+
 /// `raw` parsed by `parse`, or `None` with the failure recorded against `key`.
 fn label(
     issues: &mut Vec<DetectionWarning>,
@@ -194,14 +222,15 @@ fn task_choices(
         .iter()
         .map(|(name, settings)| {
             let choice = TaskChoice {
-                source: settings.source.as_deref().and_then(|raw| {
-                    label(
-                        issues,
-                        ["tasks", name, "source"].into(),
-                        raw,
-                        crate::provider::parse_task_source,
-                    )
-                }),
+                source: source_setting(settings.source.as_deref(), settings.runner.as_deref())
+                    .and_then(|(key, raw)| {
+                        label(
+                            issues,
+                            ["tasks", name, key].into(),
+                            raw,
+                            crate::provider::parse_task_source,
+                        )
+                    }),
                 pm: settings.pm.as_deref().and_then(|raw| {
                     label(
                         issues,
@@ -225,8 +254,7 @@ fn task_choices(
         .collect()
 }
 
-/// The download policy: the invocation's, else the file's, else ask on an
-/// interactive terminal and allow elsewhere.
+/// A network fallback requires a download policy supplied by the user.
 fn download_policy(invocation: &Invocation, file: Option<&RunnerConfig>) -> DownloadPolicy {
     match (invocation.download, file.and_then(|file| file.download)) {
         (Some((value, _)), _) | (None, Some(value)) => DownloadPolicy {
@@ -234,11 +262,7 @@ fn download_policy(invocation: &Invocation, file: Option<&RunnerConfig>) -> Down
             explicit: true,
         },
         (None, None) => DownloadPolicy {
-            value: if interactive() {
-                Download::Ask
-            } else {
-                Download::Allow
-            },
+            value: Download::Refuse,
             explicit: false,
         },
     }
@@ -481,6 +505,63 @@ mod tests {
         assert!(resolved.download.explicit);
         let unset = resolve(&Invocation::default(), "");
         assert!(!unset.download.explicit);
+        assert_eq!(unset.download.value, Download::Refuse);
+    }
+
+    #[test]
+    fn source_and_legacy_runner_share_strict_selection_and_layer_precedence() {
+        let body = "runner = 'just'\nsource = 'make'\n[tasks.build]\nrunner = 'make'\nsource = \
+                    'package.json'\n[tasks.legacy]\nrunner = 'just'\n";
+        let resolved = resolve(&Invocation::default(), body);
+        assert_eq!(
+            resolved.source_for("other").unwrap().source,
+            ProviderId::Make
+        );
+        assert_eq!(
+            resolved.source_for("build").unwrap().source,
+            ProviderId::PackageJson
+        );
+        assert_eq!(
+            resolved.source_for("legacy").unwrap().source,
+            ProviderId::Just
+        );
+        for origin in [Origin::Cli, Origin::Env] {
+            let resolved = resolve(
+                &Invocation {
+                    source: Some((ProviderId::Task, origin)),
+                    ..Invocation::default()
+                },
+                body,
+            );
+            let chosen = resolved.source_for("build").unwrap();
+            assert_eq!(chosen.source, ProviderId::Task);
+            assert_eq!(chosen.origin, OverrideOrigin::from(origin));
+        }
+        let legacy = resolve(&Invocation::default(), "runner = 'make'\n");
+        assert_eq!(legacy.source_for("build").unwrap().source, ProviderId::Make);
+    }
+
+    #[test]
+    fn invalid_legacy_source_values_name_the_key_that_was_written() {
+        for (body, key) in [
+            ("runner = 'maek'\n", "runner"),
+            ("[tasks.build]\nrunner = 'maek'\n", "tasks.build.runner"),
+        ] {
+            let (_, issues) =
+                ResolutionOverrides::resolve_lenient(&Invocation::default(), Some(&config(body)));
+            assert!(
+                matches!(
+                    issues.as_slice(),
+                    [DetectionWarning::InvalidConfigValue { key: found, .. }] if found.to_string() == key
+                ),
+                "{issues:?}"
+            );
+        }
+        let resolved = resolve(&Invocation::default(), "source = 'make'\nrunner = 'maek'\n");
+        assert_eq!(
+            resolved.source_for("build").unwrap().source,
+            ProviderId::Make
+        );
     }
 
     #[test]

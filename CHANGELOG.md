@@ -9,6 +9,15 @@ The format is based on [Keep a Changelog], and this project adheres to [Semantic
 
 ## [Unreleased]
 
+### Added
+
+- `runner x` and `run x` explicitly fetch and run packages.
+- Opt in to expanded GNU Make discovery for trusted projects using `RUNNER_MAKE_EVALUATE=1`.
+
+### Changed
+
+- Unknown task names no longer authorize package downloads by default.
+
 ### Release checklist
 
 - [ ] Bump `Cargo.toml`; MUST run `cargo check` without `--locked` to update `Cargo.lock`.

@@ -17,6 +17,12 @@ pub const PROVIDER: Provider = Provider {
     signals: &[Signal::Lockfile("uv.lock"), Signal::Probe("uv")],
     caps: Capabilities {
         writes: &[".venv"],
+        tool_exec: Some(ExecCap {
+            program: Some("uvx"),
+            argv: t![Name, Args],
+            reach: Reach::Network,
+            accepts: NameShape::BARE.union(NameShape::VERSIONED),
+        }),
         package_exec: Some(ExecCap {
             program: Some("uvx"),
             argv: t!["--from", Package, Name, Args],

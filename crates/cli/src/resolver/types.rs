@@ -82,14 +82,14 @@ impl Default for ResolutionOverrides {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DownloadPolicy {
     pub value: Download,
-    /// `false` when no layer set it and the interactive default applies.
+    /// `false` when no layer set it and network fallbacks are refused.
     pub explicit: bool,
 }
 
 impl Default for DownloadPolicy {
     fn default() -> Self {
         Self {
-            value: Download::Allow,
+            value: Download::Refuse,
             explicit: false,
         }
     }
@@ -265,6 +265,27 @@ impl ResolutionOverrides {
             .rev()
             .find(|spelling| self.tasks.get(spelling).is_some_and(&sets))
             .unwrap_or_else(|| key.to_owned())
+    }
+
+    /// The required task source: invocation, task table, then project default.
+    pub(crate) fn source_for(&self, key: &str) -> Option<SourceOverride> {
+        if let Some(chosen) = self
+            .source
+            .as_ref()
+            .filter(|chosen| chosen.origin.propagates_to_nested())
+        {
+            return Some(chosen.clone());
+        }
+        if let (Some(source), Some(path)) = (self.task(key).source, self.config.as_ref()) {
+            return Some(SourceOverride {
+                source,
+                origin: OverrideOrigin::TaskConfig {
+                    path: path.clone(),
+                    task: self.table_for(key, |task| task.source.is_some()),
+                },
+            });
+        }
+        self.source.clone()
     }
 
     /// The JS runtime for `key`: the command line or environment, then the

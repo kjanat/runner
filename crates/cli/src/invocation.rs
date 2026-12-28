@@ -238,6 +238,17 @@ fn bind_in(mut command: Command, scope: &str, skip: &[String]) -> Command {
         })
         .collect();
     for (id, name) in bound {
+        // Compatibility with the former runner selector. The canonical
+        // variable always wins, including invalid values (which are then
+        // reported normally), and command-line --source wins over either.
+        let name = if id == "source"
+            && std::env::var_os(&name).is_none_or(|value| value.is_empty())
+            && std::env::var_os("RUNNER_RUNNER").is_some_and(|value| !value.is_empty())
+        {
+            "RUNNER_RUNNER".to_owned()
+        } else {
+            name
+        };
         command = command.mut_arg(id, |arg| {
             let arg = arg.env(name).hide_env_values(true);
             if matches!(arg.get_action(), ArgAction::SetTrue | ArgAction::SetFalse) {

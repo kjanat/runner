@@ -34,6 +34,12 @@ pub const PROVIDER: Provider = Provider {
     ],
     caps: Capabilities {
         writes: super::WRITES,
+        tool_exec: Some(ExecCap {
+            program: Some("npx"),
+            argv: t![Name, Args],
+            reach: Reach::Network,
+            accepts: NameShape::BARE.union(NameShape::VERSIONED),
+        }),
         package_exec: Some(ExecCap {
             program: Some("npx"),
             argv: t!["--package", Package, "--", Name, Args],

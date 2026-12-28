@@ -92,6 +92,10 @@ name = "nested_warnings"
 path = "../../tests/nested_warnings.rs"
 
 [[test]]
+name = "package_exec"
+path = "../../tests/package_exec.rs"
+
+[[test]]
 name = "quiet_dispatch"
 path = "../../tests/quiet_dispatch.rs"
 
